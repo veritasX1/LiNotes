@@ -82,6 +82,16 @@ def test_all():
     outsider = client.post("/api/sync", json={"changes": [{"id": "x1", "kind": "note", "share": "nope", "data": {}}]}, headers=erika).json
     assert outsider["results"][0]["status"] == "forbidden"
 
+    # Moving an object out of the share (e.g. out of a shared folder): Erika gets a deletion
+    # stub instead of keeping a stale copy (regression 01.10.2026). Olaf still sees it.
+    client.post("/api/sync", json={"changes": [{"id": "l2", "kind": "list", "share": "s1", "data": {"v": 2}}]}, headers=otto)
+    cursor = client.get("/api/sync?since=0", headers=erika).json["cursor"]
+    client.post("/api/sync", json={"changes": [{"id": "l2", "kind": "list", "share": None, "data": {"v": 2}}]}, headers=otto)
+    left = [o for o in client.get(f"/api/sync?since={cursor}", headers=erika).json["objects"] if o["id"] == "l2"]
+    assert len(left) == 1 and left[0]["deleted"] and left[0]["data"] == {}, left
+    mine = [o for o in client.get(f"/api/sync?since={cursor}", headers=otto).json["objects"] if o["id"] == "l2"]
+    assert len(mine) == 1 and not mine[0]["deleted"], mine
+
     # Removing Erika: she no longer receives the share.
     client.post("/api/sync", json={"changes": [{"id": "s1", "kind": "share", "members": [], "data": {"keys": {}}}]}, headers=otto)
     after = client.get("/api/sync?since=0", headers=erika).json
