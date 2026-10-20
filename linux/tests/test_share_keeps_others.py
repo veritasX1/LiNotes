@@ -80,8 +80,28 @@ def main():
     s2 = e.set_sharing(solo["id"], [BERND])
     assert s2 != s1 and e.get(note["id"])["share"] == s2 and e.get(s1)["data"]["keys"] == {}
     assert readable(e, people[BERND], BERND, note["id"])["title"] == "Allein"
+    # Card 67a81d2c: a board inside a shared folder is shared on its own with one more person. It gets its own share;
+    # Bernd's card stays in the folder's share (no moved_to – the folder still uses it) until his next sync pulls it to
+    # the board's share, then Carla reads it too.
+    folder = e.put("folder", {"name": "LiLaunch"}, notify=False)
+    in_folder = e.put("board", {"name": "Im Ordner", "folder": folder["id"]}, notify=False)
+    fcol = e.put("column", {"board": in_folder["id"], "name": "Offen"}, notify=False)
+    folder_share = e.set_sharing(folder["id"], [BERND])
+    assert e.get(in_folder["id"])["share"] == folder_share
+    bernds = e.put("card", {"board": in_folder["id"], "column": fcol["id"], "title": "Bernd im Ordner"}, folder_share,
+                   notify=False)
+    e.plain[bernds["id"]]["owner"] = BERND
+    board_share = e.set_sharing(in_folder["id"], [BERND, CARLA])
+    assert board_share != folder_share and e.get(bernds["id"])["share"] == folder_share
+    assert readable(e, people[CARLA], CARLA, bernds["id"]) is None
+    e.plain[bernds["id"]]["owner"] = e.user_id   # this device plays Bernd's next sync
+    assert e.follow_moved_shares()
+    assert e.get(bernds["id"])["share"] == board_share
+    assert readable(e, people[CARLA], CARLA, bernds["id"])["title"] == "Bernd im Ordner"
+    assert e.get(folder["id"])["share"] == folder_share   # the folder keeps its share
+    assert not e.follow_moved_shares()
     print("ok: Hinzufügen behält die Freigabe (alle lesen alle Karten); Entfernen wechselt immer den Schlüssel, "
-          "fremde Karten ziehen beim nächsten Abgleich ihres Besitzers nach")
+          "fremde Karten ziehen beim nächsten Abgleich ihres Besitzers nach – auch in ein einzeln geteiltes Board")
 
 
 if __name__ == "__main__":

@@ -642,7 +642,32 @@ class SyncEngine:
                 self.put(item["kind"], self.rekey_files(item, target), target, item["id"], notify=False)
             if share["owner"] == self.user_id and not others and share["data"].get("keys"):
                 self.put("share", dict(share["data"], keys={}), share["id"], share["id"], notify=False, members=[])
-        return any(mine for _s, _t, mine, _o in moves)
+        followed = self.follow_container_shares()
+        return any(mine for _s, _t, mine, _o in moves) or followed
+
+    # Which field points from a member to the container whose share it belongs to.
+    CONTAINER_FIELD = {"card": "board", "column": "board", "item": "list"}
+
+    def follow_container_shares(self):
+        """Card 67a81d2c (20.10.2026, LiLaunch board): a board in a shared folder was shared on its own with one more
+        person. It got a new share; the cards of other people stayed in the folder's share – that one keeps its
+        target and gets no moved_to – so the new person saw only the board owner's cards. Rule: my cards, columns and
+        list items follow the share of their board/list when I hold its key."""
+        moves = []
+        with self.lock:
+            for item in self.plain.values():
+                field = self.CONTAINER_FIELD.get(item["kind"])
+                if not field or item["deleted"] or item["owner"] != self.user_id:
+                    continue
+                container = self.plain.get(item["data"].get(field) or "")
+                if container is None or container["deleted"]:
+                    continue
+                target = container.get("share")
+                if target and target != item.get("share") and target in self.share_keys:
+                    moves.append((item, target))
+        for item, target in moves:
+            self.put(item["kind"], self.rekey_files(item, target), target, item["id"], notify=False)
+        return bool(moves)
 
     def rewrap_share(self, share_id, member_ids):
         """The share's key, wrapped for exactly the owner and `member_ids`: those who stay keep their entry, new
