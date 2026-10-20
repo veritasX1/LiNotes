@@ -247,7 +247,10 @@ def cmd_share_board(ref, *people):
     board = find(eng, "board", ref)
     current = [uid for uid in eng.share_members(board.get("share")) if uid != eng.user_id] if board.get("share") else []
     added = [person(eng, name)["id"] for name in people]
-    eng.set_sharing(board["id"], sorted(set(current) | set(added)))
+    try:
+        eng.set_sharing(board["id"], sorted(set(current) | set(added)))
+    except ValueError as error:
+        sys.exit(f"Nicht geteilt: {error}")
     flush(eng)
     names = [u["name"] for u in eng.users() if u["id"] in set(current) | set(added)]
     print(f"Board „{board['data'].get('name')}“ geteilt mit: {', '.join(names)}")

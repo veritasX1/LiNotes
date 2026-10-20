@@ -100,6 +100,16 @@ def main():
     assert readable(e, people[CARLA], CARLA, bernds["id"])["title"] == "Bernd im Ordner"
     assert e.get(folder["id"])["share"] == folder_share   # the folder keeps its share
     assert not e.follow_moved_shares()
+
+    # Card 67a81d2c: someone else's board cannot be shared from here – refused, not reported as „geteilt“.
+    foreign_board = e.put("board", {"name": "Olafs Board"}, notify=False)
+    e.plain[foreign_board["id"]]["owner"] = BERND
+    try:
+        e.set_sharing(foreign_board["id"], [CARLA])
+        raise AssertionError("fremdes Board geteilt")
+    except ValueError:
+        pass
+    assert e.get(foreign_board["id"]).get("share") is None
     print("ok: Hinzufügen behält die Freigabe (alle lesen alle Karten); Entfernen wechselt immer den Schlüssel, "
           "fremde Karten ziehen beim nächsten Abgleich ihres Besitzers nach – auch in ein einzeln geteiltes Board")
 

@@ -856,6 +856,7 @@
  "Umsetzung": "Implementation",
  "Unbekannter Account": "Unknown account",
  "Unbekannter Account {uid}": "Unknown account {uid}",
+ "Nur {name} kann das teilen.": "Only {name} can share this.",
  "Unter dieser Adresse läuft kein LiNotes-Server.": "There is no LiNotes server at this address.",
  "Unterordner aufklappen": "Expand subfolders",
  "Unterordner zuklappen": "Collapse subfolders",

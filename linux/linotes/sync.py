@@ -574,6 +574,10 @@ class SyncEngine:
         obj = self.get(object_id)
         if obj is None:
             return
+        # Card 67a81d2c: only the owner can share. Anyone else only created an empty share of their own (nothing of the
+        # owner's may move) and was told „geteilt“ – the new person still saw nothing.
+        if obj["owner"] != self.user_id:
+            raise ValueError(_("Nur {name} kann das teilen.", name=self.user_name(obj["owner"])))
         member_ids = sorted(set(member_ids) - {self.user_id})
         current = obj.get("share")
         current_members = [uid for uid in self.share_members(current) if uid != self.user_id]
