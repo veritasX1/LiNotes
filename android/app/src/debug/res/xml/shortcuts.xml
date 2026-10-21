@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Testfassung (.debug): Shortcut muss die TEST-App öffnen, nie Olafs echte LiNotes (Richard 21.10.).
+     Überschreibt main/res/xml/shortcuts.xml nur im Debug-Build. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new-note"
+        android:enabled="true"
+        android:icon="@drawable/ic_new_note"
+        android:shortcutShortLabel="@string/new_note">
+        <intent
+            android:action="io.github.veritasx1.linotes.NEW_NOTE"
+            android:targetPackage="io.github.veritasx1.linotes.debug"
+            android:targetClass="io.github.veritasx1.linotes.MainActivity" />
+    </shortcut>
+</shortcuts>
