@@ -17,7 +17,8 @@ from .i18n import _, ngettext
 
 A4 = (595.0, 842.0)  # points
 MARGIN = 48.0
-ACCENT = (0.72, 0.49, 0.0)
+# 079d2369: #8A5D00 like the accent text in the app – the report is always white (#B87D00 had 3.5:1)
+ACCENT = (0.54, 0.365, 0.0)
 GREY = (0.42, 0.42, 0.45)
 LINE = (0.85, 0.85, 0.87)
 LIST_MARKS = {"bullet": "•", "dash": "–", "number": "", "check": "○"}

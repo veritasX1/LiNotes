@@ -58,6 +58,10 @@ LIST_MARGIN = 30
 OBJECT = "￼"
 
 ACCENT = (0.90, 0.64, 0.0)
+# 079d2369: text in the accent color needs 4.5:1. Light: #8A5D00 (5.8:1 on white; #B87D00 had 3.5:1,
+# #E6A300 2.2:1). Dark keeps the bright tones from before: links/footnotes #B87D00, results/mentions ACCENT.
+ACCENT_TEXT_LIGHT = (0.54, 0.365, 0.0)
+ACCENT_TEXT_DARK = (0.72, 0.49, 0.0)
 
 
 class FootnoteList(Gtk.Box):
@@ -134,6 +138,13 @@ class NoteEditor(Gtk.TextView):
         buffer = self.get_buffer()
         self.buffer = buffer
         self.make_tags()
+        # 079d2369: accent text follows light/dark (tags are made once, so recolor them on a switch)
+        try:
+            styles = Adw.StyleManager.get_default()
+            watch = styles.connect("notify::dark", lambda *_: self.recolor_accent_text())
+            self.connect("destroy", lambda *_: styles.disconnect(watch))
+        except Exception:
+            pass
         buffer.connect("insert-text", self.on_insert_before)
         buffer.connect_after("insert-text", self.on_insert_after)
         buffer.connect("changed", self.on_changed)
@@ -204,11 +215,11 @@ class NoteEditor(Gtk.TextView):
         for name, justification in ALIGNMENTS.items():
             tag("a-" + name, justification=justification)
         # Web addresses: shown as links, a click opens them (not saved – found again on every change).
-        tag("link", foreground_rgba=rgba(0.72, 0.49, 0.0, 1.0), underline=Pango.Underline.SINGLE)
+        tag("link", foreground_rgba=accent_text(), underline=Pango.Underline.SINGLE)
         tag("image", pixels_above_lines=6, pixels_below_lines=6)
         # Collapsed sections: the heading line carries "collapsed", its content is hidden by "folded".
         # A result filled in after "=" (accent color until the note is opened again).
-        tag("calc", foreground_rgba=rgba(*ACCENT), weight=Pango.Weight.SEMIBOLD)
+        tag("calc", foreground_rgba=accent_text(strong=True), weight=Pango.Weight.SEMIBOLD)
         # Lines someone else changed since my last view (like Apple's highlights; not saved).
         tag("changed", paragraph_background_rgba=rgba(*ACCENT, 0.16))
         tag("collapsed")
@@ -785,13 +796,23 @@ class NoteEditor(Gtk.TextView):
     # LINKS TO OTHER NOTES (">>")
     # ========================================================
 
+    def recolor_accent_text(self):
+        """After a light/dark switch: links, results, note links, mentions and footnotes in the new tone."""
+        def recolor(tag, _data=None):
+            name = tag.get_property("name") or ""
+            if name == "link" or name.startswith(model.NOTE_LINK) or name.startswith(model.FOOTNOTE):
+                tag.set_property("foreground-rgba", accent_text())
+            elif name == "calc" or name.startswith(model.MENTION):
+                tag.set_property("foreground-rgba", accent_text(strong=True))
+        self.buffer.get_tag_table().foreach(recolor, None)
+
     def note_link_tag(self, note_id):
         """One tag per linked note, named like the saved span ("n:<id>")."""
         table = self.buffer.get_tag_table()
         tag = table.lookup(model.NOTE_LINK + note_id)
         if tag is None:
             tag = Gtk.TextTag(name=model.NOTE_LINK + note_id)
-            tag.set_property("foreground-rgba", rgba(0.72, 0.49, 0.0, 1.0))
+            tag.set_property("foreground-rgba", accent_text())
             tag.set_property("underline", Pango.Underline.SINGLE)
             table.add(tag)
         return tag
@@ -802,7 +823,7 @@ class NoteEditor(Gtk.TextView):
         tag = table.lookup(f"{model.MENTION}{user_id}")
         if tag is None:
             tag = Gtk.TextTag(name=f"{model.MENTION}{user_id}")
-            tag.set_property("foreground-rgba", rgba(*ACCENT))
+            tag.set_property("foreground-rgba", accent_text(strong=True))
             tag.set_property("weight", Pango.Weight.BOLD)
             table.add(tag)
         return tag
@@ -818,7 +839,7 @@ class NoteEditor(Gtk.TextView):
             tag.set_property("rise", 5 * Pango.SCALE)
             tag.set_property("scale", 0.72)
             tag.set_property("weight", Pango.Weight.BOLD)
-            tag.set_property("foreground-rgba", rgba(0.72, 0.49, 0.0, 1.0))
+            tag.set_property("foreground-rgba", accent_text())
             table.add(tag)
         return tag
 
@@ -1962,6 +1983,18 @@ def pdf_first_page(path):
     subprocess.run(["pdftoppm", "-png", "-f", "1", "-l", "1", "-scale-to", "128", "-singlefile", str(path), str(png)[:-4]],
                    check=True, timeout=20, capture_output=True)
     return png if png.exists() else None
+
+
+def accent_text(strong=False):
+    """Text in the accent color (079d2369): #8A5D00 in light mode, the bright tones in dark mode.
+    strong: results and @-mentions (dark: ACCENT), else links, note links, footnotes (dark: #B87D00)."""
+    try:
+        dark = Adw.StyleManager.get_default().get_dark()
+    except Exception:
+        dark = False
+    if not dark:
+        return rgba(*ACCENT_TEXT_LIGHT)
+    return rgba(*(ACCENT if strong else ACCENT_TEXT_DARK))
 
 
 def rgba(red, green, blue, alpha=1.0):

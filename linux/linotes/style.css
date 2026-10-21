@@ -439,7 +439,8 @@ button.font-serif { font-family: Serif; }
 }
 
 .footnote-number {
-  color: #b87d00;
+  /* 079d2369: accent text tone, light #8a5d00 / dark #ffc940 (was #b87d00 in both) */
+  color: var(--accent-color);
   font-weight: 700;
   font-size: 0.85em;
 }
