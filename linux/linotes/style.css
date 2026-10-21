@@ -3,7 +3,9 @@
 :root {
   --accent-bg-color: #e6a200;
   --accent-fg-color: #ffffff;
-  --accent-color: #b87d00;
+  /* 079d2369: accent text 4.5:1 or better (#8a5d00 = 5.76:1 on white, 4.83:1 on the #ebebeb sidebar;
+     #b87d00 had 3.52:1); yellow fills keep --accent-bg-color */
+  --accent-color: #8a5d00;
 }
 
 @media (prefers-color-scheme: dark) {

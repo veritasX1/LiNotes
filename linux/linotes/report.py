@@ -357,7 +357,8 @@ NOTE_MARKUP = {"b": ("<b>", "</b>"), "i": ("<i>", "</i>"), "u": ("<u>", "</u>"),
                "f:serif": ("<span font_family='Serif'>", "</span>"), "f:mono": ("<span font_family='Monospace'>", "</span>")}
 
 
-NOTE_LINK_MARKUP = ("<span foreground='#B87D00' underline='single'>", "</span>")
+# 079d2369: accent text with 4.5:1 or better on white (same tone as --accent-color in style.css)
+NOTE_LINK_MARKUP = ("<span foreground='#8A5D00' underline='single'>", "</span>")
 
 
 def block_markup(block):
@@ -372,7 +373,7 @@ def block_markup(block):
         # Links to other notes look like links (accent color, underlined).
         markup = NOTE_MARKUP.get(name) or (NOTE_LINK_MARKUP if isinstance(name, str) and name.startswith("n:") else None)
         if isinstance(name, str) and name.startswith("fn:"):
-            markup = ("<sup><span foreground='#B87D00' weight='bold'>", "</span></sup>")  # footnote number
+            markup = ("<sup><span foreground='#8A5D00' weight='bold'>", "</span></sup>")  # footnote number
         if markup and int(start) < int(end):
             opening.setdefault(int(start), []).append(markup[0])
             closing.setdefault(min(int(end), len(text)), []).insert(0, markup[1])
