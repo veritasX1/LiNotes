@@ -38,7 +38,9 @@ val LightPalette = Palette(
     separator = Color(0x4A3C3C43),
     fill = Color(0x1F767680),
     accent = Color(0xFFE6A200),
-    accentText = Color(0xFFC98C00),
+    // 079d2369: Gelb als Text hell zu schwach (#C98C00 = 2,90:1); #8A5D00 hat 5,76:1 auf Weiß, 5,16:1 auf
+    // #F2F2F7 (WCAG 4,5:1). Flächen, Knöpfe und Akzente bleiben bei accent #E6A200
+    accentText = Color(0xFF8A5D00),
     red = Color(0xFFFF3B30),
     bar = Color(0xF2F9F9F9),
     highlight = Color(0x73FFD83D),
