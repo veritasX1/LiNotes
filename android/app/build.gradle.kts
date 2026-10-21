@@ -39,6 +39,13 @@ android {
         release {
             signingConfig = if (keystoreProperties.isNotEmpty()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             isMinifyEnabled = false
+            manifestPlaceholders["appLabel"] = "LiNotes"
+        }
+        // Testfassung neben Olafs echter App: eigener Paketname, eigene Daten, eigenes Konto (Michelle 21.10.)
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            manifestPlaceholders["appLabel"] = "LiNotes Test"
         }
     }
 
