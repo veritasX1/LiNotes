@@ -376,7 +376,8 @@ fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box {
-                        GlyphIcon(item.glyph, if (active) colors.accent else colors.secondary, 26.dp)
+                        // 079d2369: selected in the text accent (#8A5D00 light) – #E6A200 only 2.2:1 on white
+                        GlyphIcon(item.glyph, if (active) colors.accentText else colors.secondary, 26.dp)
                         if (item.badge > 0) {
                             Box(
                                 Modifier.align(Alignment.TopEnd).padding(start = 18.dp).clip(RoundedCornerShape(9.dp))
@@ -385,7 +386,7 @@ fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
                         }
                     }
                     Text(item.label, style = Type.caption.copy(fontSize = Type.caption.fontSize * 0.85f, fontWeight = FontWeight.Medium),
-                        color = if (active) colors.accent else colors.secondary)
+                        color = if (active) colors.accentText else colors.secondary)
                 }
             }
         }

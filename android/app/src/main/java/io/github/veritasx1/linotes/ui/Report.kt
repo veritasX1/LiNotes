@@ -98,7 +98,8 @@ object Report {
         lateinit var page: PdfDocument.Page
         val canvas: Canvas get() = page.canvas
         var y = margin
-        val accent = Color.rgb(184, 125, 0)
+        // 079d2369: #8A5D00 like palette.accentText – the report is always white (#B87D00 had 3.5:1)
+        val accent = Color.rgb(138, 93, 0)
         val grey = Color.rgb(107, 107, 115)
         val line = Color.rgb(217, 217, 222)
 

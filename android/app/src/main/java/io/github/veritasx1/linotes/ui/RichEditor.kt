@@ -338,7 +338,12 @@ fun fileDetails(block: JSONObject): String {
 
 class ImageBlockSpan(val fileId: String, drawable: Drawable) : ImageSpan(drawable, ALIGN_BOTTOM)
 
-data class EditorColors(val label: Int, val secondary: Int, val tertiary: Int, val accent: Int, val highlight: Int)
+/**
+ * [accent]: graphics (checked circles, chevrons, highlight). [accentText]: text in the accent color –
+ * links, mentions, note links, footnotes, results – darker in light mode for contrast (079d2369,
+ * #8A5D00 on white 5.8:1; #E6A200 only 2.2:1).
+ */
+data class EditorColors(val label: Int, val secondary: Int, val tertiary: Int, val accent: Int, val highlight: Int, val accentText: Int = accent)
 
 /**
  * Note editor on top of EditText. Mirrors linux/linotes/editor.py: the text is
@@ -884,7 +889,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         val at = selectionStart.coerceAtLeast(0)
         busy = true
         text.insert(at, "0")
-        text.setSpan(FootnoteSpan(note.trim(), colors.accent), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(FootnoteSpan(note.trim(), colors.accentText), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         renumberFootnotes(text)
         busy = false
         onEdited?.invoke()
@@ -898,7 +903,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         if (from < 0) return
         busy = true
         text.removeSpan(span)
-        if (note == null) text.delete(from, to) else text.setSpan(FootnoteSpan(note.trim(), colors.accent), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (note == null) text.delete(from, to) else text.setSpan(FootnoteSpan(note.trim(), colors.accentText), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         renumberFootnotes(text)
         busy = false
         onEdited?.invoke()
@@ -966,7 +971,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
     private fun markLinks(text: Editable) {
         for (old in text.getSpans(0, text.length, LinkSpan::class.java)) text.removeSpan(old)
         for (match in LINK.findAll(text)) {
-            text.setSpan(LinkSpan(colors.accent), match.range.first, match.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.setSpan(LinkSpan(colors.accentText), match.range.first, match.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
@@ -996,7 +1001,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         val shown = if (mention) "@$title" else title
         busy = true
         text.replace(start, end, shown)
-        text.setSpan(if (mention) MentionSpan(noteId.toInt(), colors.accent) else NoteLinkSpan(noteId, colors.accent),
+        text.setSpan(if (mention) MentionSpan(noteId.toInt(), colors.accentText) else NoteLinkSpan(noteId, colors.accentText),
             start, start + shown.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         val after = start + shown.length
         if (after < text.length && text[after] == ' ') setSelection(after + 1)
@@ -1305,9 +1310,9 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                     val from = (start + item.optInt(0)).coerceIn(start, start + text.length)
                     val to = (start + item.optInt(1)).coerceIn(from, start + text.length)
                     if (to <= from) continue
-                    if (footnote != null) builder.setSpan(FootnoteSpan(footnote, colors.accent), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    else if (target != null) builder.setSpan(NoteLinkSpan(target, colors.accent), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    else if (person != null) builder.setSpan(MentionSpan(person, colors.accent), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (footnote != null) builder.setSpan(FootnoteSpan(footnote, colors.accentText), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    else if (target != null) builder.setSpan(NoteLinkSpan(target, colors.accentText), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    else if (person != null) builder.setSpan(MentionSpan(person, colors.accentText), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     else builder.setSpan(inlineSpan(name), from, to, Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
                 }
             }
@@ -1444,7 +1449,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         var result = io.github.veritasx1.linotes.data.Calc.resultFor(line, earlier) ?: return
         if (line.dropLast(1).endsWith(" ")) result = " $result"
         text.insert(at, result)
-        text.setSpan(CalcSpan(colors.accent), at, at + result.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(CalcSpan(colors.accentText), at, at + result.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
     // --- collapsible sections ----------------------------------

@@ -136,7 +136,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
 
     val editorColors = EditorColors(
         label = colors.label.toArgb(), secondary = colors.secondary.toArgb(), tertiary = colors.tertiary.toArgb(),
-        accent = colors.accent.toArgb(), highlight = colors.highlight.toArgb(),
+        accent = colors.accent.toArgb(), highlight = colors.highlight.toArgb(), accentText = colors.accentText.toArgb(),
     )
     val editor = remember(noteId, colors.dark) {
         RichEditor(context, editorColors) { fileId, done ->

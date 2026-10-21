@@ -70,12 +70,13 @@ object NotePdf {
                 in FONTS -> android.text.style.TypefaceSpan(FONTS.getValue(span.optString(2)))
                 // Links to other notes look like links (accent color, underlined).
                 // Footnote numbers: small, raised, accent color (the list follows at the end).
+                // 079d2369: #8A5D00 like palette.accentText – PDF pages are always white (#B87D00 had 3.5:1).
                 else -> if (span.optString(2).startsWith("fn:")) {
-                    result.setSpan(ForegroundColorSpan(Color.rgb(184, 125, 0)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    result.setSpan(ForegroundColorSpan(Color.rgb(138, 93, 0)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     result.setSpan(android.text.style.RelativeSizeSpan(0.72f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     android.text.style.SuperscriptSpan()
                 } else if (span.optString(2).startsWith("n:")) {
-                    result.setSpan(ForegroundColorSpan(Color.rgb(184, 125, 0)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    result.setSpan(ForegroundColorSpan(Color.rgb(138, 93, 0)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     UnderlineSpan()
                 } else continue
             }
