@@ -3,8 +3,8 @@
 Notizen, Listen, Aufgaben und Pläne für **Android** und **Ubuntu** – Ende-zu-Ende verschlüsselt,
 auf deinem eigenen Server oder ganz ohne. So einfach wie Apples Notizen, aber die Daten bleiben bei dir.
 
-**Website, Downloads und Hilfe:** https://exampleserver.lisoftware.de/linotes/
-**Eigener Server in einem Befehl:** https://exampleserver.lisoftware.de/linotes/server.html
+**Website, Downloads und Hilfe:** https://lisoftware.de/linotes/
+**Eigener Server in einem Befehl:** https://lisoftware.de/linotes/server.html
 
 ## Funktionen
 
