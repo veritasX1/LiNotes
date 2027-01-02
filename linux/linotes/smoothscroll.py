@@ -13,7 +13,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
-EASE = 14.0          # per second; a notch has settled after about 0.3 s
+STIFF = 20.0         # per second; a notch is under way after two pictures and has settled after about 0.3 s
 
 
 def animations_enabled():
@@ -40,13 +40,15 @@ def _can_move(scroller, adjustment, delta):
     return adjustment.get_value() < adjustment.get_upper() - adjustment.get_page_size() - 0.5
 
 
-def _target(scroller, controller, dx, dy):
+def _target(scroller, dx, dy):
     """The innermost scroll area under the pointer that can move this way."""
-    event = controller.get_current_event()
-    native = scroller.get_native()
+    native, seat = scroller.get_native(), scroller.get_display().get_default_seat()
+    pointer = seat.get_pointer() if seat is not None else None
     widget = None
-    if event is not None and native is not None:
-        found, x, y = event.get_position()
+    if native is not None and native.get_surface() is not None and pointer is not None:
+        # Wheel events carry no position (card cec00e2f: so no area was ever found, and GTK jumped): ask where the pointer is.
+        # The seat's pointer, not the event's device – that is the wheel itself, and GTK crashes when asked for its place.
+        found, x, y, _state = native.get_surface().get_device_position(pointer)
         if found:
             ox, oy = native.get_surface_transform()
             widget = native.pick(x - ox, y - oy, Gtk.PickFlags.DEFAULT)
@@ -71,12 +73,22 @@ def _on_scroll(controller, dx, dy, scroller):
         dx, dy = dy, 0                   # Shift+wheel scrolls sideways, as in GTK
     if not dx and not dy:
         return False
-    target, adjustment = _target(scroller, controller, dx, dy)
+    target, adjustment = _target(scroller, dx, dy)
     if target is not scroller:
         return False                     # an inner area (or nobody) takes it
     delta = (dy or dx) * adjustment.get_page_size() ** (2 / 3)
     glide(scroller, adjustment, delta)
     return True
+
+
+def step(value, speed, target, elapsed):
+    """One picture further → (value, speed). Critically damped: starts from rest, never overshoots, and another notch
+    only changes where it goes, not how fast it is just now. It began at full speed before: a jerk with every notch
+    (card cec00e2f)."""
+    away = value - target
+    push = speed + STIFF * away
+    fade = math.exp(-STIFF * elapsed)
+    return target + (away + push * elapsed) * fade, (speed - STIFF * push * elapsed) * fade
 
 
 def glide(widget, adjustment, delta):
@@ -91,18 +103,23 @@ def glide(widget, adjustment, delta):
     if current:
         current["target"] = target
         return
-    state = {"target": target, "last": None}
+    state = {"target": target, "last": None, "value": adjustment.get_value(), "speed": 0.0, "seen": adjustment.get_value()}
     animations[adjustment] = state
 
     def frame(_widget, clock):
         now = clock.get_frame_time() / 1e6
         elapsed = 1 / 60 if state["last"] is None else min(0.05, now - state["last"])
         state["last"] = now
-        value = adjustment.get_value()
-        if abs(state["target"] - value) < 0.5:
-            adjustment.set_value(state["target"])
+        if abs(adjustment.get_value() - state["seen"]) > 0.01:   # scrollbar, keyboard or cursor took over
             del animations[adjustment]
             return GLib.SOURCE_REMOVE
-        adjustment.set_value(value + (state["target"] - value) * (1 - math.exp(-EASE * elapsed)))
+        goal = max(adjustment.get_lower(), min(adjustment.get_upper() - adjustment.get_page_size(), state["target"]))
+        state["value"], state["speed"] = step(state["value"], state["speed"], goal, elapsed)
+        if abs(goal - state["value"]) < 0.5 and abs(state["speed"]) < 15:
+            adjustment.set_value(goal)
+            del animations[adjustment]
+            return GLib.SOURCE_REMOVE
+        adjustment.set_value(state["value"])
+        state["seen"] = adjustment.get_value()
         return GLib.SOURCE_CONTINUE
     widget.add_tick_callback(frame)

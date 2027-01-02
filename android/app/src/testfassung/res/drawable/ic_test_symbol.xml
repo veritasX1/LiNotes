@@ -1,0 +1,15 @@
+<!-- erzeugt von dem Werkzeug testfassung.py, nicht von Hand ändern -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group>
+        <clip-path android:pathData="M0,0H108V60.50H0Z" />
+        <path android:strokeColor="#FFEDEDED" android:strokeWidth="1.6" android:pathData="M30,56h48M30,68h48M30,80h48" />
+        <path android:strokeColor="#FFD9D9D9" android:strokeWidth="2" android:fillColor="#00949494" android:pathData="M39,51m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+        <path android:fillColor="#FFD9D9D9" android:pathData="M39,63m-4.4,0a4.4,4.4 0,1 1,8.8 0a4.4,4.4 0,1 1,-8.8 0" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M36.8,63l1.8,1.9l3.4,-3.7" />
+        <path android:fillColor="#FFB2B2B2" android:pathData="M47,49h26a2,2 0,0 1,0 4h-26a2,2 0,0 1,0 -4z" />
+        <path android:fillColor="#FFD0D0D0" android:pathData="M47,61h19a2,2 0,0 1,0 4h-19a2,2 0,0 1,0 -4z" />
+        <path android:fillColor="#FFB2B2B2" android:pathData="M34,73h32a2,2 0,0 1,0 4h-32a2,2 0,0 1,0 -4z" />
+    </group>
+    <path android:fillColor="#FFFFCC00" android:pathData="M0,62H108V81H0Z" />
+    <path android:fillColor="#FF1C1C1E" android:pathData="M33.75,64.75L41.85,64.75L41.85,67.45L39.15,67.45L39.15,78.25L36.45,78.25L36.45,67.45L33.75,67.45ZM44.55,64.75L52.65,64.75L52.65,67.45L47.25,67.45L47.25,70.15L51.30,70.15L51.30,72.85L47.25,72.85L47.25,75.55L52.65,75.55L52.65,78.25L44.55,78.25ZM55.35,64.75L63.45,64.75L63.45,67.45L58.05,67.45L58.05,70.15L63.45,70.15L63.45,78.25L55.35,78.25L55.35,75.55L60.75,75.55L60.75,72.85L55.35,72.85ZM66.15,64.75L74.25,64.75L74.25,67.45L71.55,67.45L71.55,78.25L68.85,78.25L68.85,67.45L66.15,67.45Z" />
+</vector>

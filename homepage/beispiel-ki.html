@@ -16,24 +16,17 @@
 .lang-foot a[aria-current] { color: inherit; }
 @media (max-width: 900px) { .lang-switch { display: none; } }
 </style>
-<script>
-(function () {
-  try {
-    if (document.referrer.indexOf(location.origin) === 0) return;
-    var l = ((navigator.languages && navigator.languages[0]) || navigator.language || "").slice(0, 2).toLowerCase();
-    if (l === "de") return;
-    location.replace((l === "fr" ? "fr/" : "en/") + location.pathname.split("/").pop() + location.hash);
-  } catch (e) {}
-})();
-</script><!--/lang-->
+<!--/lang-->
 <link rel="stylesheet" href="/leiste.css">
 <script src="/leiste.js" defer></script>
 </head>
 <body>
+<style>.sprung{position:fixed;left:12px;top:-80px;z-index:1000;padding:12px 18px;border-radius:12px;background:#1f62d0;color:#fff;font-weight:600}.sprung:focus{top:8px}</style><a class="sprung" href="#inhalt">Zum Inhalt springen</a>
 
 <div class="apps">
   <nav class="wrap" aria-label="Projekte">
     <a class="apps-start" href="https://lisoftware.de/">LiSoftware</a>
+    <a class="apps-ueber" href="https://lisoftware.de/ueber/">Über uns</a>
     <a href="https://lisoftware.de/linotes/" aria-current="page">LiNotes</a>
     <a href="https://lisoftware.de/lichat/">LiChat</a>
     <a href="https://lisoftware.de/prevux/">Prevux</a>
@@ -41,8 +34,15 @@
     <a href="https://lisoftware.de/licida/">LiCida</a>
     <a href="https://lisoftware.de/lical/">LiCal</a>
     <a href="https://lisoftware.de/lidio/">LiDio</a>
-  <!--lang--><span class="lang-switch"><a href="beispiel-ki.html" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/beispiel-ki.html" hreflang="en" lang="en">EN</a><a href="fr/beispiel-ki.html" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
+    <a href="https://lisoftware.de/limby/">LiMby</a>
+    <a href="https://lisoftware.de/limail/">LiMail</a>
+    <a href="https://lisoftware.de/limap/">LiMap</a>
+    <a href="https://lisoftware.de/licam/">LiCam</a>
+    <a href="https://lisoftware.de/liburn/">LiBurn</a>
+    <a href="https://lisoftware.de/lilaunch/">LiLaunch</a>
+    <a href="https://lisoftware.de/liflow/">LiFlow</a>
   </nav>
+  <!--lang--><span class="lang-switch"><a href="beispiel-ki.html" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/beispiel-ki.html" hreflang="en" lang="en">EN</a><a href="fr/beispiel-ki.html" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
 </div>
 
 <header class="nav">
@@ -60,7 +60,7 @@
   </div>
 </header>
 
-<main>
+<main id="inhalt">
 
 <section class="hero">
   <div class="wrap">
@@ -72,7 +72,7 @@
       <a class="btn ghost" href="#keine-ki">Wichtig: keine KI in der App</a>
     </div>
     <div class="hero-stage reveal">
-      <div class="window"><img class="zoomable" src="img/beispiele/k2-board.webp" data-light="img/beispiele/k2-board.webp" data-dark="img/beispiele/dark-k2-board.webp" alt="Board „Fahrtenbuch – Entwicklung“ mit Karten von Olaf, Lena, dem Tester und dem KI-Konto" width="1800" height="1038"></div>
+      <div class="window"><img class="zoomable" src="img/beispiele/k2-board.webp" data-light="img/beispiele/k2-board.webp" data-dark="img/beispiele/dark-k2-board.webp" alt="Board „Fahrtenbuch – Entwicklung“ mit Karten von Olaf, Lena, dem Tester und dem KI-Account" width="1800" height="1038"></div>
     </div>
     <p class="center" style="color: var(--muted); font-size: 14px; margin-top: 8px">Beispiel: eine kleine Fahrtenbuch-App. Namen und Inhalte sind erfunden, die Bilder zeigen die echte LiNotes-App.</p>
   </div>
@@ -86,9 +86,9 @@
       <h3>In LiNotes steckt keine KI.<br>Wer LiNotes installiert, installiert keine.</h3>
       <p>Die App und der Server enthalten <b>keinen KI-Code, keine KI-Anbindung und keine Datenweitergabe</b>. Es gibt nichts einzuschalten und nichts, das im Hintergrund mitliest.</p>
       <ul>
-        <li><b>Eine KI kommt nur dazu, wenn du sie einlädst</b>, genau wie einen neuen Kollegen: mit einem Einladungscode bekommt sie ein eigenes Konto auf deinem Server.</li>
+        <li><b>Eine KI kommt nur dazu, wenn du sie einlädst</b>, genau wie einen neuen Kollegen: mit einem Einladungscode bekommt sie einen eigenen Account auf deinem Server.</li>
         <li><b>Sie sieht nur, was du mit ihr teilst</b>: ein einzelnes Board, eine Notiz. Alles andere bleibt für sie verschlüsselt und unsichtbar.</li>
-        <li><b>Du kannst sie jederzeit wieder ausladen</b>: Teilen beenden oder ihr Konto löschen, wie bei jeder Person.</li>
+        <li><b>Du kannst sie jederzeit wieder ausladen</b>: Teilen beenden oder ihren Account löschen, wie bei jeder Person.</li>
         <li><b>Ehrlich dazu:</b> Was du mit einer KI teilst, wird auf dem Rechner entschlüsselt, auf dem sie arbeitet, und vom Anbieter der KI verarbeitet. Teile mit ihr also nur, was du auch einem externen Entwickler zeigen würdest.</li>
       </ul>
     </div>
@@ -104,7 +104,7 @@
       <p class="lead">Kein Chatverlauf, der verloren geht: Aufgabe, Rückfragen, Ergebnis und Nachweise stehen an der Karte, für dich, dein Team und später im Bericht.</p>
     </div>
     <ol class="howto reveal">
-      <li><b>Du schreibst die Karte.</b>Was soll passieren, warum, woran erkennst du „fertig“? Das Feld „Verifikation“ hält die Kriterien fest. Dann weist du die Karte dem KI-Konto zu.</li>
+      <li><b>Du schreibst die Karte.</b>Was soll passieren, warum, woran erkennst du „fertig“? Das Feld „Verifikation“ hält die Kriterien fest. Dann weist du die Karte dem KI-Account zu.</li>
       <li><b>Die KI holt sich die Karte.</b>Sie liest ihre zugewiesenen Karten, schiebt die erste nach „In Arbeit“. Im Verlauf steht, dass sie es war und wann.</li>
       <li><b>Rückfragen landen an der Karte.</b>Ist etwas unklar, fragt die KI als Kommentar und wartet. Du antwortest dort, auch vom Handy.</li>
       <li><b>Jeder Commit nennt die Karten-ID.</b>LiNotes verknüpft die Commits automatisch mit der Karte. Du siehst, welcher Code zu welcher Aufgabe gehört.</li>
@@ -128,7 +128,7 @@
     </div>
     <div class="trio">
       <div class="tile reveal"><h3>Allein mit der KI</h3><p>Du bist Produktverantwortlicher und Reviewer zugleich: Du schreibst die Karten, die KI setzt um, du prüfst und nimmst ab. Das Board ist dein Gedächtnis, auch wenn die Sitzung mit der KI längst vorbei ist.</p></div>
-      <div class="tile reveal d1"><h3>KI als Entwickler im Team</h3><p>Das KI-Konto ist eine Person unter mehreren: Lena nimmt die Foto-Erkennung, die KI den CSV-Export. Gleiche Regeln für alle: Zuständigkeit, Commits mit Karten-ID, Abnahme durch die Teamleitung.</p></div>
+      <div class="tile reveal d1"><h3>KI als Entwickler im Team</h3><p>Der KI-Account ist eine Person unter mehreren: Lena nimmt die Foto-Erkennung, die KI den CSV-Export. Gleiche Regeln für alle: Zuständigkeit, Commits mit Karten-ID, Abnahme durch die Teamleitung.</p></div>
       <div class="tile reveal d2"><h3>KI als Tester</h3><p>Die KI bekommt Testkarten: Grenzfälle finden, Tests schreiben, Testläufe dokumentieren. Fehler legt sie als neue Karte an. Entwickler aus Fleisch und Blut beheben sie.</p></div>
     </div>
     <div class="split" style="margin-top: 80px">
@@ -159,12 +159,12 @@
     </div>
     <ol class="howto">
       <li><b>Board anlegen und als Entwicklungsprojekt führen.</b>Rechtsklick aufs Board (Android: lange drücken) → „Als Entwicklungsprojekt führen“. Spalten zum Beispiel: Offen · In Arbeit · Testing · Erledigt.</li>
-      <li><b>Einladungscode erzeugen.</b>Kontomenü → „Einladungscode erzeugen …“ (Android: Einstellungen → Personen und Einladungen). Genau wie für einen neuen Kollegen.</li>
-      <li><b>Das KI-Konto anlegen: auf dem Rechner der KI, nicht in deiner App.</b>Die KI nutzt dafür das Kommandozeilenwerkzeug aus dem <a href="https://github.com/veritasX1/LiNotes">LiNotes-Quelltext</a>: <code>python3 tools/linotes-cli.py register https://dein-server.de &lt;Einladungscode&gt; ki "KI-Assistent"</code>. Das Werkzeug ist nicht Teil der App-Installation. Wer LiNotes nutzt, hat es nicht auf dem Rechner.</li>
+      <li><b>Einladungscode erzeugen.</b>Account-Menü → „Einladungscode erzeugen …“ (Android: Einstellungen → Personen und Einladungen). Genau wie für einen neuen Kollegen.</li>
+      <li><b>Den KI-Account anlegen: auf dem Rechner der KI, nicht in deiner App.</b>Die KI nutzt dafür das Kommandozeilenwerkzeug aus dem <a href="https://github.com/veritasX1/LiNotes">LiNotes-Quelltext</a>: <code>python3 tools/linotes-cli.py register https://dein-server.de &lt;Einladungscode&gt; ki "KI-Assistent"</code>. Das Werkzeug ist nicht Teil der App-Installation. Wer LiNotes nutzt, hat es nicht auf dem Rechner.</li>
       <li><b>Verifizieren.</b>Wie bei jeder Person: Die KI zeigt mit <code>verify-show</code> einen sechsstelligen Code, du tippst ihn in LiNotes ein. Erst danach kann geteilt werden. So kann niemand einen falschen Schlüssel unterschieben.</li>
-      <li><b>Nur das Board teilen, um das es geht.</b>Personen-Symbol im Board → KI-Konto auswählen. Dazu die Notiz mit den Arbeitsregeln. Mehr sieht die KI nicht.</li>
+      <li><b>Nur das Board teilen, um das es geht.</b>Personen-Symbol im Board → KI-Account auswählen. Dazu die Notiz mit den Arbeitsregeln. Mehr sieht die KI nicht.</li>
       <li><b>Karten schreiben und zuweisen.</b>Ab jetzt arbeitet ihr am Board: Die KI liest mit <code>board</code>, schiebt mit <code>move</code>, kommentiert mit <code>comment</code>, verknüpft Commits mit <code>trace-commits</code> und hängt Nachweise mit <code>evidence</code> an.</li>
-      <li><b>Abnehmen und bei Bedarf wieder ausladen.</b>Du prüfst in „Testing“ und schiebst nach „Erledigt“. Ist das Projekt vorbei: Teilen beenden; der Server-Betreiber kann das Konto mit <code>admin delete</code> ganz entfernen.</li>
+      <li><b>Abnehmen und bei Bedarf wieder ausladen.</b>Du prüfst in „Testing“ und schiebst nach „Erledigt“. Ist das Projekt vorbei: Teilen beenden; der Server-Betreiber kann den Account mit <code>admin delete</code> ganz entfernen.</li>
     </ol>
   </div>
 </section>
@@ -177,7 +177,7 @@
       <h2 class="headline">Du behältst<br>die Hand am Board.</h2>
     </div>
     <div class="tiles">
-      <div class="tile reveal"><h3>Ende-zu-Ende</h3><p>Auch für das KI-Konto gilt: Der Server sieht nur verschlüsselte Daten. Entschlüsselt wird nur, was mit ihr geteilt ist, auf ihrem Rechner.</p></div>
+      <div class="tile reveal"><h3>Ende-zu-Ende</h3><p>Auch für den KI-Account gilt: Der Server sieht nur verschlüsselte Daten. Entschlüsselt wird nur, was mit ihr geteilt ist, auf ihrem Rechner.</p></div>
       <div class="tile reveal d1"><h3>Nur Geteiltes</h3><p>Deine Notizen, Listen, Pläne und anderen Boards bleiben für die KI unsichtbar, technisch, nicht nur per Einstellung.</p></div>
       <div class="tile reveal d2"><h3>Abnahme durch Menschen</h3><p>Die Regel „nur ein Mensch schiebt nach Erledigt“ steht in den Arbeitsregeln; der Verlauf zeigt jederzeit, wer was verschoben hat.</p></div>
       <div class="tile reveal"><h3>Jede Spur sichtbar</h3><p>Kommentare, Statuswechsel, Commits und Nachweise der KI tragen ihren Namen und die Uhrzeit.</p></div>
@@ -222,6 +222,7 @@
     </div>
   </div>
 <!--lang--><div class="wrap lang-foot"><a href="beispiel-ki.html" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/beispiel-ki.html" hreflang="en" lang="en">EN</a><a href="fr/beispiel-ki.html" hreflang="fr" lang="fr">FR</a></div><!--/lang-->
+<!--impressum--><div class="wrap" style="text-align:center;padding-top:18px;font-size:14px"><a href="https://lisoftware.de/ueber/" style="display:inline-block;padding:8px 10px">Über LiSoftware</a><a href="https://lisoftware.de/projektplan/linotes/" style="display:inline-block;padding:8px 10px">Projektplan</a><a href="https://lisoftware.de/impressum/" style="display:inline-block;padding:8px 10px">Impressum</a></div><!--/impressum-->
 </footer>
 
 <script src="site.js"></script>

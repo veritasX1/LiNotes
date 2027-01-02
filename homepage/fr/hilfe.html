@@ -20,19 +20,28 @@
 <script src="/leiste.js" defer></script>
 </head>
 <body>
+<style>.sprung{position:fixed;left:12px;top:-80px;z-index:1000;padding:12px 18px;border-radius:12px;background:#1f62d0;color:#fff;font-weight:600}.sprung:focus{top:8px}</style><a class="sprung" href="#inhalt">Aller au contenu</a>
 
 <div class="apps">
   <nav class="wrap" aria-label="Projekte">
-    <a class="apps-start" href="https://lisoftware.de/">LiSoftware</a>
-    <a href="https://lisoftware.de/linotes/" aria-current="page">LiNotes</a>
+    <a class="apps-start" href="https://lisoftware.de/fr/">LiSoftware</a>
+    <a class="apps-ueber" href="https://lisoftware.de/ueber/fr/">À propos</a>
+    <a href="https://lisoftware.de/linotes/fr/" aria-current="page">LiNotes</a>
     <a href="https://lisoftware.de/lichat/">LiChat</a>
-    <a href="https://lisoftware.de/prevux/">Prevux</a>
-    <a href="https://lisoftware.de/liboard/">LiBoard</a>
-    <a href="https://lisoftware.de/licida/">LiCida</a>
-    <a href="https://lisoftware.de/lical/">LiCal</a>
-    <a href="https://lisoftware.de/lidio/">LiDio</a>
-  <!--lang--><span class="lang-switch"><a href="../hilfe.html" hreflang="de" lang="de">DE</a><a href="../en/hilfe.html" hreflang="en" lang="en">EN</a><a href="hilfe.html" hreflang="fr" lang="fr" aria-current="true">FR</a></span><!--/lang-->
+    <a href="https://lisoftware.de/prevux/fr/">Prevux</a>
+    <a href="https://lisoftware.de/liboard/fr/">LiBoard</a>
+    <a href="https://lisoftware.de/licida/fr/">LiCida</a>
+    <a href="https://lisoftware.de/lical/fr/">LiCal</a>
+    <a href="https://lisoftware.de/lidio/fr/">LiDio</a>
+    <a href="https://lisoftware.de/limby/fr/">LiMby</a>
+    <a href="https://lisoftware.de/limail/fr/">LiMail</a>
+    <a href="https://lisoftware.de/limap/fr/">LiMap</a>
+    <a href="https://lisoftware.de/licam/fr/">LiCam</a>
+    <a href="https://lisoftware.de/liburn/fr/">LiBurn</a>
+    <a href="https://lisoftware.de/lilaunch/fr/">LiLaunch</a>
+    <a href="https://lisoftware.de/liflow/fr/">LiFlow</a>
   </nav>
+  <!--lang--><span class="lang-switch"><a href="../hilfe.html" hreflang="de" lang="de">DE</a><a href="../en/hilfe.html" hreflang="en" lang="en">EN</a><a href="hilfe.html" hreflang="fr" lang="fr" aria-current="true">FR</a></span><!--/lang-->
 </div>
 
 <header class="nav">
@@ -49,7 +58,7 @@
   </div>
 </header>
 
-<main>
+<main id="inhalt">
 <div class="wrap docs">
   <nav class="toc">
     <input class="search" type="search" placeholder="Rechercher dans l’aide" aria-label="Rechercher dans l’aide">
@@ -168,7 +177,7 @@
     <section id="rechnen">
       <h2>Calculer</h2>
       <div class="shots single"><div class="window"><img class="zoomable" src="../img/fr/ubuntu-03-rechnen.webp" data-light="../img/fr/ubuntu-03-rechnen.webp" data-dark="../img/fr/ubuntu-dark-03-rechnen.webp" alt="Budget du ménage avec calculs" loading="lazy"></div></div>
-      <p>Écrivez un calcul suivi d’un <code class="inline">=</code> en fin de ligne. LiNotes ajoute le résultat. La multiplication passe avant l’addition, les parenthèses fonctionnent, les décimales s’écrivent avec une virgule. Un libellé devant ne gêne pas : <code class="inline">Fixkosten : 850 + 74 + 35 =</code> donne <b>959</b>.</p>
+      <p>Écrivez un calcul suivi d’un <code class="inline">=</code> en fin de ligne. LiNotes ajoute le résultat. La multiplication passe avant l’addition, les parenthèses fonctionnent, les décimales s’écrivent avec une virgule. Vous pouvez mettre un libellé devant : <code class="inline">Frais fixes : 850 + 74 + 35 =</code> donne <b>959</b>.</p>
     </section>
 
     <section id="medien">
@@ -295,7 +304,7 @@
       <p>Appui long / clic droit sur le tableau → <b>« Gérer comme projet de développement »</b>. Les cartes affichent alors leur ID court à citer dans les commits et rapports, et la fenêtre de la carte propose en plus :</p>
       <ul>
         <li><b>Analyse d’impact</b> : ce qui est concerné, quels risques, ce qu’il faut vérifier en plus.</li>
-        <li><b>Vérification</b> : tests et contrôles, avec des <b>justificatifs</b> sous forme de fichiers : procès-verbaux de test, captures d’écran, données de mesure. Ils sont stockés chiffrés sur la carte, avec horodatage, personne et somme de contrôle (SHA-256). On peut ainsi prouver plus tard qu’il s’agissait exactement de ce procès-verbal.</li>
+        <li><b>Vérification</b> : tests et contrôles, avec des <b>justificatifs</b> sous forme de fichiers : rapports de test, captures d’écran, données de mesure. Ils sont stockés chiffrés sur la carte, avec horodatage, personne et somme de contrôle (SHA-256). On peut ainsi prouver plus tard qu’il s’agissait exactement de ce procès-verbal.</li>
         <li><b>Réalisé dans la version</b> et les <b>commits liés</b> (automatiquement si l’ID de la carte figure dans le message de commit).</li>
         <li><b>Historique</b> : qui a déplacé la carte dans quelle colonne, et quand.</li>
       </ul>
@@ -315,7 +324,7 @@
       <p><b>Nouveau plan :</b> <span class="tag">Android</span> onglet « Plans » → « + ». <span class="tag">Ubuntu</span> « + » au-dessus de la barre latérale → « Nouveau plan … ». Choisissez un modèle : plan vide, emploi du temps, planning d’équipes, planning de ménage, planning de bloc/salles ou plan de projet.</p>
       <p><b>Modifier la grille :</b> <span class="tag">Ubuntu</span> Écrivez directement dans les cellules, clic droit pour la couleur, les lignes et les colonnes. <span class="tag">Android</span> Touchez une cellule pour le texte et la couleur ; touchez les en-têtes de ligne et de colonne pour renommer, insérer et supprimer.</p>
       <p><b>Type de colonnes</b> (menu « … » ou sélection en haut) : colonnes libres, jours de la semaine, jours à partir d’une date ou semaines calendaires à partir de cette semaine. La colonne du jour est mise en évidence.</p>
-      <p><b>PDF :</b> « PDF … » <span class="tag">Ubuntu</span> ou « … » → « Partager en PDF … » <span class="tag">Android</span>, au format paysage, pour l’afficher.</p>
+      <p><b>PDF :</b> « PDF … » <span class="tag">Ubuntu</span> ou « … » → « Partager en PDF … » <span class="tag">Android</span>, au format paysage, pour l’accrocher au mur.</p>
     </section>
 
     <section id="rotation">
@@ -368,7 +377,7 @@
       <p>Un tableau montre le flux de travail en un coup d’œil : des colonnes comme « À faire – En cours – Terminé », chaque carte un petit morceau de travail autonome. Voici comment les quatre valeurs s’y intègrent :</p>
       <ul>
         <li><b>Les individus et leurs interactions :</b> partager des tableaux, attribuer des cartes et inviter à la discussion avec des @-mentions. LiNotes soutient la discussion, sans la remplacer.</li>
-        <li><b>Des logiciels opérationnels :</b> découper les cartes petites et ne les déplacer dans « Terminé » que quand cela fonctionne vraiment ; dans les projets de développement, les justificatifs le prouvent.</li>
+        <li><b>Des logiciels opérationnels :</b> faire de petites cartes et ne les déplacer dans « Terminé » que quand cela fonctionne vraiment ; dans les projets de développement, les justificatifs le prouvent.</li>
         <li><b>La collaboration avec les clients :</b> invitez le donneur d’ordre au tableau. Il écrit ses souhaits sous forme de cartes et les valide lui-même, p. ex. avec la règle que lui seul déplace dans « Terminé ».</li>
         <li><b>L’adaptation au changement :</b> changer les priorités et réordonner les cartes à tout moment ; les plans montrent ouvertement les jalons décalés au lieu de les cacher.</li>
       </ul>
@@ -378,7 +387,7 @@
     <!-- TEILEN UND SICHERHEIT -->
     <section id="verifizieren">
       <h2>Vérifier des personnes</h2>
-      <p>Avant de partager quoi que ce soit, vous vous vérifiez une fois : Réglages → « Personnes » → toucher la personne <span class="tag">Ubuntu</span> menu du compte → Personnes → « Vérifier ». Votre appareil affiche un code ; une demande apparaît sur l’appareil de l’autre personne, saisissez-y le code ou scannez le QR code. Ainsi personne, pas même le serveur, ne peut vous glisser une fausse clé.</p>
+      <p>Avant de partager quoi que ce soit, vérifiez-vous mutuellement une fois : Réglages → « Personnes » → toucher la personne <span class="tag">Ubuntu</span> menu du compte → Personnes → « Vérifier ». Votre appareil affiche un code ; une demande apparaît sur l’appareil de l’autre personne, saisissez-y le code ou scannez le QR code. Ainsi personne, pas même le serveur, ne peut vous glisser une fausse clé.</p>
     </section>
 
     <section id="teilen">
@@ -388,7 +397,7 @@
 
     <section id="platz">
       <h2>Espace sur le téléphone</h2>
-      <p>Réglages → <b>« Garder les notes »</b> définit combien de temps le contenu d’une note reste sur le téléphone après sa dernière utilisation (toujours, 90, 30, 7 jours ou seulement sur le serveur). Par note : « Plus » → « Garder sur l’appareil ». Ensuite, la note est chargée chiffrée à l’ouverture. Les notes épinglées, les listes et les tableaux restent toujours sur l’appareil.</p>
+      <p>Réglages → <b>« Garder les notes »</b> définit combien de temps le contenu d’une note reste sur le téléphone après sa dernière utilisation (toujours, 90, 30, 7 jours ou seulement sur le serveur). Par note : « Plus » → « Garder sur l’appareil ». Passé ce délai, la note est téléchargée à l’ouverture. Les notes épinglées, les listes et les tableaux restent toujours sur l’appareil.</p>
     </section>
 
     <section id="datenschutz">
@@ -423,7 +432,7 @@
         <li><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>T</kbd> / <kbd>H</kbd> / <kbd>J</kbd> titre, en-tête, sous-en-tête</li>
         <li><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>L</kbd> liste de contrôle · <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>U</kbd> cocher</li>
         <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> déplacer la ligne · <kbd>Ctrl</kbd>+<kbd>K</kbd> lier à une note</li>
-        <li><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>D</kbd> séparateur · <kbd>Ctrl</kbd>+<kbd>P</kbd> imprimer · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> verrouiller les notes verrouillées</li>
+        <li><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>D</kbd> séparateur · <kbd>Ctrl</kbd>+<kbd>P</kbd> imprimer · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> reverrouiller les notes déverrouillées</li>
       </ul>
       <p style="margin-top: 30px">D’autres questions ? <a href="index.html">Vers l’accueil</a> · <a href="server.html">Votre propre serveur</a></p>
     </section>
@@ -443,6 +452,7 @@
     <div><h4>Remarque</h4><p>LiNotes est un projet indépendant, sans lien avec Apple Inc.</p></div>
   </div>
 <!--lang--><div class="wrap lang-foot"><a href="../hilfe.html" hreflang="de" lang="de">DE</a><a href="../en/hilfe.html" hreflang="en" lang="en">EN</a><a href="hilfe.html" hreflang="fr" lang="fr" aria-current="true">FR</a></div><!--/lang-->
+<!--impressum--><div class="wrap" style="text-align:center;padding-top:18px;font-size:14px"><a href="https://lisoftware.de/ueber/fr/" style="display:inline-block;padding:8px 10px">À propos de LiSoftware</a><a href="https://lisoftware.de/projektplan/linotes/fr/" style="display:inline-block;padding:8px 10px">Plan de projet</a><a href="https://lisoftware.de/impressum/fr/" style="display:inline-block;padding:8px 10px">Mentions légales</a></div><!--/impressum-->
 </footer>
 <script src="../site.js"></script>
 </body>

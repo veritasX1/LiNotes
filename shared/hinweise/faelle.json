@@ -1,0 +1,23 @@
+{
+ "_": "Card b51e91a0, note boxes: Android and Ubuntu read the same cases. arten: the kinds in field t. kaesten: kinds of the paragraphs -> boxes as [first, last]. Only the first paragraph of a box carries z; a box of one paragraph cannot be collapsed, nor one whose first paragraph (or a heading that) has no text (5778ce09).",
+ "arten": ["info", "tip", "warn", "ask"],
+ "kaesten": [
+  [["title", "body"], []],
+  [["title", "info"], [[1, 1]]],
+  [["title", "info", "info", "info", "body"], [[1, 3]]],
+  [["title", "info", "tip", "tip"], [[1, 1], [2, 3]]],
+  [["title", "warn", "body", "warn"], [[1, 1], [3, 3]]],
+  [["ask", "ask"], [[0, 1]]],
+  [["heading", "ask", "ask", "heading", "ask"], [[1, 2], [4, 4]]],
+  [["info", "image", "info"], [[0, 0], [2, 2]]]
+ ],
+ "eingeklappt": [
+  {"vorher": [["title", "A"], ["info", "Eins", true], ["info", "Zwei"], ["info", ""], ["body", "Danach"]], "sichtbar": ["A", "Eins", "Danach"]},
+  {"vorher": [["title", "A"], ["info", "Eins", true], ["body", "Danach"]], "sichtbar": ["A", "Eins", "Danach"]},
+  {"vorher": [["title", "A"], ["tip", "Eins", true], ["warn", "Zwei"]], "sichtbar": ["A", "Eins", "Zwei"]},
+  {"vorher": [["title", "A"], ["heading", "Teil", true], ["info", "Eins"], ["info", "Zwei"], ["heading", "Ende"]], "sichtbar": ["A", "Teil", "Ende"]},
+  {"vorher": [["title", "A"], ["info", "", true], ["info", "Eins"], ["info", "Zwei"], ["body", "Danach"]], "sichtbar": ["A", "", "Eins", "Zwei", "Danach"]},
+  {"vorher": [["title", "A"], ["tip", "  ", true], ["tip", "Eins"]], "sichtbar": ["A", "  ", "Eins"]},
+  {"vorher": [["title", "A"], ["heading", "", true], ["body", "Eins"], ["heading", "Ende"]], "sichtbar": ["A", "", "Eins", "Ende"]}
+ ]
+}

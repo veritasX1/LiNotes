@@ -8,9 +8,11 @@ import re
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
+
+from . import links
 from .i18n import _
 
-LONE_URL = re.compile(r"^\s*(https?://[^\s<>\"']+)\s*$")
+LONE_URL = re.compile(r"^\s*(https://[^\s<>\"']+)\s*$")
 PAGE_LIMIT = 512 * 1024        # only the head is needed
 IMAGE_LIMIT = 3 * 1024 * 1024
 IMAGE_SIZE = 600               # longest side of the stored picture
@@ -19,14 +21,23 @@ AGENT = "Mozilla/5.0 (X11; Linux x86_64) LiNotes-Linkvorschau"
 
 
 def lone_url(text):
-    """The web address if the line holds nothing else (http/https only)."""
+    """The web address if the line holds nothing else (https only, card 6cf31f78)."""
     match = LONE_URL.match(text or "")
     return match.group(1) if match else None
 
 
 def domain(url):
-    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    except ValueError:          # "https://[" and the like
+        return ""
     return host[4:] if host.startswith("www.") else host
+
+
+def leads_to(block):
+    """What a card says about where it leads: always from the address that opens, never from the name stored with it."""
+    url = links.address(block.get("u"))
+    return domain(url) or url
 
 
 class _Head(HTMLParser):
@@ -79,11 +90,26 @@ def parse(page, url):
     }
 
 
+class _OnlyHttps(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _is_https(newurl):
+            raise ValueError(_("keine verschlüsselte Webseite (https)"))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_OnlyHttps)
+
+
+def _is_https(url):
+    """Only encrypted pages: with http everybody on the way sees what is in the note (card 6cf31f78)."""
+    return urllib.parse.urlsplit(url).scheme == "https"
+
+
 def _get(url, limit, accept):
+    if not _is_https(url):
+        raise ValueError(_("keine verschlüsselte Webseite (https)"))
     request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": accept})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        if urllib.parse.urlsplit(response.geturl()).scheme not in ("http", "https"):
-            raise ValueError(_("kein Web-Link"))
+    with _OPENER.open(request, timeout=TIMEOUT) as response:
         return response.read(limit), response.headers
 
 

@@ -22,20 +22,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
-/**
- * Screens against a local v2 server (see docs/PLAN.md): the scratch server on
- * 127.0.0.1:8499 has user "erika"; the invite for "otto" is in android_invite.txt.
- */
+/** Every screen once, with an account on the real server of this repository. Pictures only with -Pshots=/folder. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w393dp-h852dp-xxhdpi")
 class ScreenshotTest {
     @get:Rule val compose = createComposeRule()
-    private val scratch = "/tmp/claude-1000/-home-user/307e9b08-3ef7-4558-9ee3-51920f668e56/scratchpad"
-    private val out = "$scratch/android"
-    private val server = "http://127.0.0.1:8499"
+    @get:Rule val server = TestServer()
+    private val out = System.getProperty("linotes.shots") ?: "build/outputs/screens"
 
     private fun note(sync: SyncEngine, folder: String, vararg lines: Pair<String, String>) {
         val body = JSONArray()
@@ -48,21 +43,22 @@ class ScreenshotTest {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
         val account = E2E.Account.create()
         val identity = E2E.Identity.create()
-        val invite = File("$scratch/android_invite.txt").readText().trim()
-        val response = Api(server).register(invite, "otto", "Olaf", account.auth, identity.exportSealed(account), "robolectric")
-        sync.signIn(server, response, account)
+        val other = E2E.Account.create()
+        Api(server.url).register(server.invites[0], "max", "Max", other.auth, E2E.Identity.create().exportSealed(other), "robolectric")
+        val response = Api(server.url).register(server.invites[1], "erika", "Erika", account.auth, identity.exportSealed(account), "robolectric")
+        sync.signIn(server.url, response, account)
         sync.syncNow()
         Model.ensureDefaults(sync)
         val folder = Model.privateFolder(sync.userId)
         note(sync, folder, "title" to "Urlaub an der Ostsee", "body" to "Zimmer in Kühlungsborn buchen", "check" to "Fahrräder mitnehmen")
-        note(sync, folder, "title" to "Geschenkideen", "body" to "Erika: Kochbuch, Konzertkarten")
+        note(sync, folder, "title" to "Geschenkideen", "body" to "Max: Kochbuch, Konzertkarten")
         val list = Model.defaultList(sync.userId)
         listOf("Milch", "Äpfel", "Brot", "Spülmittel").forEachIndexed { index, text ->
             sync.put("item", JSONObject().put("list", list).put("text", text).put("order", index).put("by", sync.userId))
         }
-        val erika = sync.users.first { it.username == "erika" }
-        Pairing.markVerified(sync, erika.id, E2E.fingerprint(erika.identity))
-        sync.setSharing(list, listOf(erika.id))
+        val max = sync.users.first { it.username == "max" }
+        Pairing.markVerified(sync, max.id, E2E.fingerprint(max.identity))
+        sync.setSharing(list, listOf(max.id))
         sync.syncNow()
         return AppState(sync).apply { signedIn = true }
     }

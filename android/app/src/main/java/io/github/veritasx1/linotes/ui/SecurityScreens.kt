@@ -1,6 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.i18n.trn
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +36,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +78,7 @@ import org.json.JSONObject
 
 fun errorText(error: Throwable): String = when {
     error is OfflineException -> tr("Der Server ist nicht erreichbar. Prüfe die Internetverbindung.")
+    error is io.github.veritasx1.linotes.data.NotDone -> error.message.orEmpty()
     error is Pairing.PairingError -> error.message ?: tr("Abgebrochen")
     error is ApiException -> when (error.code) {
         "wrong-credentials" -> tr("Anmeldung fehlgeschlagen – der Schlüssel passt nicht zu diesem Account.")
@@ -82,7 +86,7 @@ fun errorText(error: Throwable): String = when {
         "invalid-invite" -> tr("Dieser Einladungscode ist ungültig oder wurde schon verwendet.")
         "invalid-username" -> tr("Der Benutzername darf nur aus Kleinbuchstaben, Ziffern, Punkt, Minus und Unterstrich bestehen (2–32 Zeichen).")
         "username-taken" -> tr("Dieser Benutzername ist schon vergeben.")
-        else -> tr("Fehler: {code}", "code" to error.code)
+        else -> tr("Das hat nicht geklappt. Bitte versuche es noch einmal. (Fehler {code})", "code" to error.code)
     }
     else -> tr("Fehler: {message}", "message" to error.message)
 }
@@ -92,7 +96,7 @@ fun shareLabel(sync: SyncEngine, obj: SyncObject): String {
     val share = obj.share ?: return tr("nur für dich")
     if (obj.owner != sync.userId) return tr("von {person} geteilt", "person" to (sync.userName(obj.owner)))
     val others = sync.shareMembers(share).filter { it != sync.userId }.map { sync.userName(it) }
-    return if (others.isEmpty()) "geteilt" else tr("geteilt mit ") + others.joinToString(", ")
+    return if (others.isEmpty()) tr("geteilt") else tr("geteilt mit ") + others.joinToString(", ")
 }
 
 fun otherUsers(sync: SyncEngine): List<User> = sync.users.filter { it.id != sync.userId }.sortedBy { it.name.lowercase() }
@@ -146,11 +150,11 @@ fun OnboardingScreen(state: AppState, connecting: Boolean = false) {
     val colors = palette
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf("server") }
-    var server by remember { mutableStateOf("") }
-    var serverInput by remember { mutableStateOf("") }
-    var invite by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
+    var server by rememberSaveable { mutableStateOf("") }
+    var serverInput by rememberSaveable { mutableStateOf("") }
+    var invite by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
     var passphrase by remember { mutableStateOf("") }
     var keyfile by remember { mutableStateOf<ByteArray?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -165,8 +169,9 @@ fun OnboardingScreen(state: AppState, connecting: Boolean = false) {
             try {
                 withContext(Dispatchers.IO) { state.sync.connectLocal(url, response, account) }
             } catch (conflict: SyncEngine.VaultConflict) {
-                throw Pairing.PairingError(tr("Dieser Account hat schon ein Notizen-Passwort. Entferne auf diesem Gerät zuerst die Sperre ") +
-                    tr("deiner gesperrten Notizen, dann verbinde erneut."))
+                throw Pairing.PairingError(tr("Dieser Account hat schon ein Notizen-Passwort. Entferne auf diesem Gerät zuerst die Sperre deiner gesperrten Notizen, dann verbinde erneut."))
+            } catch (failure: Exception) {
+                throw io.github.veritasx1.linotes.data.NotDone(errorText(failure) + " " + tr("Deine Notizen sind unverändert auf diesem Gerät."), failure)
             }
             state.lockAll()
             state.ensureDefaults()
@@ -206,7 +211,7 @@ fun OnboardingScreen(state: AppState, connecting: Boolean = false) {
         Modifier.fillMaxSize().background(colors.background).statusBarsPadding().imePadding().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.fillMaxWidth().height(44.dp)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
             if (step != "server" || connecting) Box(Modifier.align(Alignment.CenterStart)) { TextButton(tr("Zurück")) { back() } }
         }
         Spacer(Modifier.height(16.dp))
@@ -230,12 +235,14 @@ fun OnboardingScreen(state: AppState, connecting: Boolean = false) {
                 PrimaryButton(if (busy) tr("Einen Moment …") else tr("Weiter"), enabled = !busy && serverInput.isNotBlank(),
                     modifier = Modifier.padding(horizontal = 16.dp)) {
                     var url = serverInput.trim().trimEnd('/')
-                    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
-                    run {
+                    if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) url = "https://$url"
+                    // Android opens no unencrypted connections; without this it said "not reachable" (card 6cf31f78).
+                    if (url.startsWith("http://", ignoreCase = true)) error = tr("LiNotes verbindet sich nur verschlüsselt. Bitte eine Adresse mit https:// eintragen.")
+                    else run {
                         val health = withContext(Dispatchers.IO) { Api(url).health() }
                         when {
                             health.optString("app") != "LiNotes" -> error = tr("Unter dieser Adresse läuft kein LiNotes-Server.")
-                            health.optInt("protocol") != 2 -> error = tr("Dieser Server ist zu alt für diese App.")
+                            health.optInt("protocol") != 2 -> error = tr("LiNotes und dieser Server passen nicht zusammen. Aktualisiere LiNotes. Hilft das nicht, wende dich an die Person, die den Server betreibt.")
                             else -> { server = url; step = "choice" }
                         }
                     }
@@ -250,8 +257,7 @@ fun OnboardingScreen(state: AppState, connecting: Boolean = false) {
             }
             "local" -> {
                 Text(tr("Ohne Server"), style = Type.title1, color = colors.label)
-                Explanation(tr("Deine Notizen, Listen und Aufgaben liegen verschlüsselt nur auf diesem Gerät. Geht es verloren, sind sie weg – ") +
-                    tr("verbinde LiNotes später mit einem Server (Einstellungen), um sie zu sichern und zu teilen."))
+                Explanation(tr("Deine Notizen, Listen und Aufgaben liegen verschlüsselt nur auf diesem Gerät. Geht es verloren, sind sie weg – verbinde LiNotes später mit einem Server (Einstellungen), um sie zu sichern und zu teilen."))
                 Spacer(Modifier.height(12.dp))
                 InsetGroup {
                     InputRow(name, { name = it }, tr("Dein Name (optional)"), divider = false, imeAction = ImeAction.Done)
@@ -365,8 +371,8 @@ fun OnboardingScreen(state: AppState, connecting: Boolean = false) {
                     run {
                         val restored = withContext(Dispatchers.Default) {
                             try {
-                                E2E.importKeyfile(JSONObject(content.decodeToString()), passphrase)
-                            } catch (failure: Exception) {
+                                E2E.importKeyfile(content, passphrase)
+                            } catch (failure: E2E.CryptoError) {
                                 throw Pairing.PairingError(tr("Falsche Passphrase oder keine gültige Schlüsseldatei."))
                             }
                         }
@@ -391,9 +397,8 @@ fun KeyfileDialog(state: AppState, onDone: () -> Unit) {
     val sync = state.sync
     AlertDialog(
         tr("Schlüsseldatei sichern"),
-        tr("Die Schlüsseldatei ist deine Notfall-Sicherung: Verlierst du alle Geräte, kommst du nur damit wieder an deine Notizen. ") +
-            tr("Schütze sie mit einer Passphrase und lege sie z. B. auf einen USB-Stick an einen sicheren Ort."),
-        tr("Speichern …"),
+        tr("Die Schlüsseldatei ist deine Notfall-Sicherung: Verlierst du alle Geräte, kommst du nur damit wieder an deine Notizen. Schütze sie mit einer Passphrase und lege sie z. B. auf einen USB-Stick an einen sicheren Ort."),
+        tr("Sichern …"),
         fields = listOf(AlertField(tr("Passphrase (min. 8 Zeichen)"), password = true), AlertField(tr("Passphrase wiederholen"), password = true)),
         onDismiss = onDone,
     ) { values ->
@@ -411,7 +416,7 @@ fun KeyfileDialog(state: AppState, onDone: () -> Unit) {
                     withContext(Dispatchers.Main) {
                         state.saveDocument(tr("LiNotes-{username}.linotes-key", "username" to user.username), data.toString(2).toByteArray()) { saved ->
                             if (saved) sync.markKeyfileSaved()
-                            state.toastLater(if (saved) tr("Schlüsseldatei gespeichert") else tr("Nicht gespeichert"))
+                            state.toastLater(if (saved) tr("Schlüsseldatei gesichert") else tr("Nicht gesichert"))
                         }
                     }
                 }
@@ -432,8 +437,7 @@ fun PeopleScreen(state: AppState, revision: Long) {
     var inviteCode by remember { mutableStateOf<String?>(null) }
     val users = otherUsers(sync)
     LargeTitleScreen(title = tr("Personen"), backLabel = tr("Einstellungen"), onBack = { state.pop() }) {
-        section("people", footer = tr("Bevor du etwas teilst, verifiziert ihr euch einmal gegenseitig – so kann niemand, auch nicht der Server, ") +
-            tr("einen falschen Schlüssel unterschieben. Tippe auf eine Person, um einen Code zu zeigen.")) {
+        section("people", footer = tr("Bevor du etwas teilst, verifiziert ihr euch einmal gegenseitig – so kann niemand, auch nicht der Server, einen falschen Schlüssel unterschieben. Tippe auf eine Person, um einen Code zu zeigen.")) {
             if (users.isEmpty()) GroupRow(tr("Noch niemand"), Glyph.Person, subtitle = tr("Lade jemanden mit einem Einladungscode ein."), chevron = false, divider = false)
             users.forEachIndexed { index, user ->
                 val status = when (Pairing.verifiedState(sync, user)) {
@@ -462,7 +466,8 @@ fun PeopleScreen(state: AppState, revision: Long) {
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         AlertDialog(tr("Einladungscode"), tr("Einmalig gültig:\n\n{code}\n\nServer: {server}\n\nIn der App „Neuen Account erstellen“ wählen.", "code" to code, "server" to sync.server), tr("Kopieren"),
             onDismiss = { inviteCode = null }) {
-            clipboard.setText(androidx.compose.ui.text.AnnotatedString(code))
+            // 22dca474: a message with both, or the other person has no server address
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString(tr("Ich möchte mit dir Notizen und Listen teilen, in der App LiNotes: https://lisoftware.de/linotes/\nBeim ersten Start fragt sie nach zwei Dingen.\nServeradresse: {server}\nEinladungscode: {code}", "code" to code, "server" to sync.server)))
             inviteCode = null
         }
     }
@@ -565,7 +570,7 @@ fun IncomingRequests(state: AppState) {
     if (purpose == "link") {
         CodeDialog(
             tr("Neues Gerät verbinden?"),
-            tr("„{name}“ möchte sich mit deinem Account verbinden. ", "name" to (request.optString("note").ifEmpty { "Ein neues Gerät" })) +
+            tr("„{name}“ möchte sich mit deinem Account verbinden. ", "name" to (request.optString("note").ifEmpty { tr("Ein neues Gerät") })) +
                 tr("Gib den 6-stelligen Code ein, der dort angezeigt wird, oder scanne den QR-Code. Warst du das nicht selbst, tippe auf „Ablehnen“."),
             confirm = tr("Verbinden"), cancel = tr("Ablehnen"),
             onScan = { scan() },
@@ -577,7 +582,7 @@ fun IncomingRequests(state: AppState) {
         )
     } else if (other != null) {
         CodeDialog(
-            tr("{name} möchte euch verifizieren", "name" to other.name),
+            tr("{name} möchte sich mit dir verifizieren", "name" to other.name),
             tr("Gib den Code ein, den {name} dir zeigt oder vorliest – oder scanne den QR-Code.", "name" to other.name),
             confirm = tr("Bestätigen"), cancel = tr("Abbrechen"),
             onScan = { scan() }, onCancel = { dismiss() }, onConfirm = { answer(it) },
@@ -590,14 +595,14 @@ fun IncomingRequests(state: AppState) {
 @Composable
 fun CodeDialog(title: String, message: String, confirm: String, cancel: String, onScan: () -> Unit, onCancel: () -> Unit, onConfirm: (String) -> Unit) {
     val colors = palette
-    var code by remember { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
     val digits = code.filter { it.isDigit() }
     Dialog(onDismissRequest = {}) {
         Column(
             Modifier.width(300.dp).clip(RoundedCornerShape(14.dp)).background(if (colors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F2)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(title, style = Type.headline, color = colors.label, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))
                 Text(message, style = Type.footnote, color = colors.label, textAlign = TextAlign.Center)
@@ -620,15 +625,8 @@ fun CodeDialog(title: String, message: String, confirm: String, cancel: String, 
                 TextButton(tr("QR-Code scannen …")) { onScan() }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Row(Modifier.fillMaxWidth().height(46.dp)) {
-                Box(Modifier.weight(1f).fillMaxSize().clickable(onClick = onCancel), contentAlignment = Alignment.Center) {
-                    Text(cancel, style = Type.body, color = colors.accentText)
-                }
-                Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
-                Box(Modifier.weight(1f).fillMaxSize().clickable(enabled = digits.length == 6) { onConfirm(digits) }, contentAlignment = Alignment.Center) {
-                    Text(confirm, style = Type.headline, color = if (digits.length == 6) colors.accentText else colors.tertiary)
-                }
-            }
+            DialogButtons(listOf(DialogButton(cancel, onClick = onCancel),
+                DialogButton(confirm, if (digits.length == 6) colors.accentText else colors.tertiary, bold = true, enabled = digits.length == 6) { onConfirm(digits) }))
         }
     }
 }
@@ -658,12 +656,13 @@ fun ShareScreen(state: AppState, objectId: String, revision: Long) {
     val initial = remember(objectId) { sync.shareMembers(obj.share).filter { it != sync.userId }.toSet() }
     val chosen = remember(objectId) { mutableStateListOf<Int>().apply { addAll(initial) } }
     var busy by remember { mutableStateOf(false) }
-    val kind = mapOf("folder" to tr("Ordner"), "note" to tr("Notiz"), "list" to tr("Liste"), "board" to tr("Board"))[obj.kind] ?: tr("Objekt")
+    val kind = mapOf("folder" to trn("Ordner", "Ordner", 1), "note" to tr("Notiz"), "list" to tr("Liste"), "board" to tr("Board"))[obj.kind] ?: tr("Objekt")
     val name = if (obj.kind == "note") io.github.veritasx1.linotes.data.Model.title(obj) else obj.data.optString("name")
     val users = otherUsers(sync)
+    val locked = remember(revision, objectId) { sync.lockedInside(objectId) }
     val footer = if (!owner) tr("Geteilt von {person}. Nur wer es erstellt hat, kann die Freigabe ändern.", "person" to (sync.userName(obj.owner)))
     else tr("Wähle, wer mitlesen und mitbearbeiten darf.") + (if (obj.kind == "folder") tr(" Alles in diesem Ordner wird mitgeteilt – Unterordner, Notizen, Listen und Boards.") else "") +
-        tr(" Alles bleibt Ende-zu-Ende verschlüsselt.")
+        tr(" Alles bleibt Ende-zu-Ende verschlüsselt.") + (if (locked > 0) " " + tr("Gesperrte Notizen darin bleiben privat.") else "")
 
     LargeTitleScreen(title = tr("{kind} teilen", "kind" to kind), subtitle = name, backLabel = tr("Zurück"), onBack = { state.pop() }) {
         section("people", footer = footer) {
@@ -687,24 +686,28 @@ fun ShareScreen(state: AppState, objectId: String, revision: Long) {
             PrimaryButton(if (busy) tr("Wird verschlüsselt …") else tr("Übernehmen"), enabled = !busy && chosen.toSet() != initial,
                 modifier = Modifier.padding(horizontal = 16.dp)) {
                 val members = chosen.toList()
-                if (obj.kind == "note" && obj.data.has("enc") && members.isNotEmpty()) {
+                if (obj.kind == "note" && io.github.veritasx1.linotes.data.Model.isLocked(obj) && members.isNotEmpty()) {
                     state.toastLater(tr("Gesperrte Notizen können nicht geteilt werden."))
                     return@PrimaryButton
                 }
-                busy = true
-                sync.launch {
-                    val message = try {
-                        sync.setSharing(objectId, members)
-                        if (members.isEmpty()) tr("Nicht mehr geteilt") else tr("Geteilt")
-                    } catch (error: Exception) {
-                        tr("Teilen fehlgeschlagen: {message}", "message" to error.message)
-                    }
-                    withContext(Dispatchers.Main) {
-                        busy = false
-                        if (state.route == Route.Share(objectId)) state.pop()
-                        state.showToast(message)
+                fun apply() {
+                    busy = true
+                    sync.launch {
+                        val message = try {
+                            sync.setSharing(objectId, members)
+                            if (members.isEmpty()) tr("Nicht mehr geteilt") else if (locked > 0) tr("Geteilt – gesperrte Notizen darin bleiben privat") else trn("Geteilt", "Geteilt", 1)
+                        } catch (error: Exception) {
+                            tr("Teilen fehlgeschlagen: {message}", "message" to error.message)
+                        }
+                        withContext(Dispatchers.Main) {
+                            busy = false
+                            if (state.route == Route.Share(objectId)) state.pop()
+                            state.showToast(message)
+                        }
                     }
                 }
+                if (obj.kind == "folder" && sync.losesInsideBySharing(objectId, members)) state.askFirst(name, losesInsideText(), tr("Trotzdem übernehmen")) { apply() }
+                else apply()
             }
         }
     }
@@ -716,57 +719,36 @@ fun ShareScreen(state: AppState, objectId: String, revision: Long) {
 
 private val HELP = listOf(
     tr("Erste Schritte") to listOf(
-        tr("Ohne Server") to tr("Beim ersten Start „Ohne Server nutzen“ wählen: LiNotes ist dann einfach eine Notizen-App, alles liegt ") +
-            tr("verschlüsselt nur auf diesem Gerät. Später unter Einstellungen → „Mit Server verbinden …“ einen Server eintragen – ") +
-            tr("deine Notizen werden dann hochgeladen und lassen sich teilen und auf anderen Geräten nutzen."),
-        tr("Account anlegen") to tr("Beim ersten Start gibst du die Adresse deines LiNotes-Servers ein und wählst „Neuen Account erstellen“. ") +
-            tr("Dafür brauchst du einen Einladungscode von der Person, die den Server betreibt. Ein Passwort gibt es nicht – ") +
-            tr("dein Account ist durch einen Schlüssel geschützt, der nur auf deinen Geräten liegt."),
-        tr("Schlüsseldatei sichern") to tr("Speichere direkt danach die Schlüsseldatei (Einstellungen → „Schlüsseldatei sichern“) ") +
-            tr("und lege sie z. B. auf einem USB-Stick an einen sicheren Ort. Ohne Gerät und ohne Schlüsseldatei kann niemand ") +
-            tr("– auch nicht der Server-Betreiber – deine Notizen wiederherstellen."),
-        tr("Weiteres Gerät") to tr("Auf dem neuen Gerät „Mit anderem Gerät verbinden“ wählen und deinen Benutzernamen eingeben. ") +
-            tr("Auf einem Gerät, auf dem du schon angemeldet bist, erscheint dann eine Anfrage: dort den 6-stelligen Code ") +
-            tr("eintippen oder den QR-Code scannen."),
+        tr("Ohne Server") to tr("Beim ersten Start „Ohne Server nutzen“ wählen: LiNotes ist dann einfach eine Notizen-App, alles liegt verschlüsselt nur auf diesem Gerät. Später unter Einstellungen → „Mit Server verbinden …“ einen Server eintragen – deine Notizen werden dann hochgeladen und lassen sich teilen und auf anderen Geräten nutzen."),
+        tr("Account anlegen") to tr("Beim ersten Start gibst du die Adresse deines LiNotes-Servers ein und wählst „Neuen Account erstellen“. Dafür brauchst du einen Einladungscode von der Person, die den Server betreibt. Ein Passwort gibt es nicht – dein Account ist durch einen Schlüssel geschützt, der nur auf deinen Geräten liegt."),
+        tr("Schlüsseldatei sichern") to tr("Sichere direkt danach die Schlüsseldatei (Einstellungen → „Schlüsseldatei sichern“) und lege sie z. B. auf einem USB-Stick an einen sicheren Ort. Ohne Gerät und ohne Schlüsseldatei kann niemand – auch nicht der Server-Betreiber – deine Notizen wiederherstellen."),
+        tr("Weiteres Gerät") to tr("Auf dem neuen Gerät „Mit anderem Gerät verbinden“ wählen und deinen Benutzernamen eingeben. Auf einem Gerät, auf dem du schon angemeldet bist, erscheint dann eine Anfrage: dort den 6-stelligen Code eintippen oder den QR-Code scannen."),
     ),
     tr("Notizen") to listOf(
         tr("Formatieren") to tr("Über „Aa“ wählst du Titel, Überschrift, Unterüberschrift, Text, Monospace, Listen oder Zitat."),
-        tr("Checklisten") to tr("Kreis antippen, um einen Punkt abzuhaken. Eine leere Zeile beendet die Liste. Über „Mehr“ kannst du ") +
-            tr("abgehakte Punkte automatisch nach unten sortieren lassen."),
+        tr("Auf Überschriften verlinken") to tr("Tippe „>>“ und den Anfang einer Überschrift, um direkt dorthin zu verlinken. Mit „Titel#Überschrift“ suchst du in einer bestimmten Notiz."),
+        tr("Lesezeichen") to tr("Eine Notiz, eine Überschrift oder eine Suche, die du oft brauchst, merkst du dir als Lesezeichen: über „…“ in der Notiz oder unter dem Suchfeld. Lesezeichen stehen oben in der Ordnerübersicht, nur für dich. Zum Verschieben oder Entfernen lange drücken."),
+        tr("Hinweis-Kästen") to tr("Über „Aa“ setzt du Absätze in einen farbigen Kasten: Info, Tipp, Warnung oder Frage. Eine leere Zeile mit Enter beendet den Kasten, erneutes Antippen macht wieder normalen Text daraus. Ab zwei Zeilen klappst du ihn über das Zeichen am Rand ein und aus."),
+        tr("Checklisten") to tr("Kreis antippen, um einen Punkt abzuhaken. Eine leere Zeile beendet die Liste. Über „Mehr“ kannst du abgehakte Punkte automatisch nach unten sortieren lassen."),
         tr("Tags") to tr("Schreibe #Wort in eine Notiz – der Tag erscheint in der Ordnerübersicht zum Filtern."),
         tr("Profi-Funktionen") to tr("Ab Werk zeigt LiNotes nur, was man im Alltag braucht. Einstellungen → „Profi-Funktionen“ einschalten – dann gibt es im Format-Feld (Aa) zusätzlich Code mit Syntaxfarben (Python, Kotlin, Shell, JSON) und Fußnoten/Quellen – hochgestellte Nummern im Text, die Liste „Fußnoten und Quellen“ unter der Notiz und im PDF; Nummer antippen zum Bearbeiten – sowie Formeln in LaTeX-Schreibweise („Formel (LaTeX) …“, z. B. \\frac{a}{b}, x^2, \\sqrt{x}, \\sum_{i=1}^{n}, Matrizen und Fallunterscheidungen), sauber gesetzt in der Notiz und im PDF, ohne Internet; Formel antippen zum Ändern, unbekannte Befehle werden rot markiert. Der Schalter gilt für deinen Account auf allen Geräten. Notizen, die solche Elemente schon enthalten, werden immer richtig angezeigt. Ein leerer Code-Absatz mit Enter beendet den Code-Block."),
+        tr("Tagesnotiz") to tr("„Heute“ ganz oben bei den Ordnern öffnet die Notiz für heute oder legt sie an, auch mit langem Druck auf das LiNotes-Symbol. Sie bleibt die Notiz des Tages, wenn du den Titel änderst. Anderer Ordner: Ordner lange drücken → „Tagesnotizen hier ablegen“."),
         tr("Vorlagen") to tr("In einem Ordner „…“ → „Neue Notiz aus Vorlage …“: mitgeliefert sind Besprechung, Protokoll, Reisecheckliste und Tagebuch. Eigene Vorlage: Notiz lange drücken → „Als Vorlage verwenden“. {{Datum}}, {{Uhrzeit}} und {{Wochentag}} werden beim Anlegen durch die aktuellen Werte ersetzt, z. B. „Besprechung {{Datum}}“."),
         tr("Link-Vorschau") to tr("Steht eine Webadresse allein in einer Zeile, wird sie nach Enter zur Vorschau mit Titel, Bild und Domain – wenn du Einstellungen → „Link-Vorschau“ einschaltest; ab Werk ist sie aus. Dafür ruft nur dieses Handy die Seite ab, der Betreiber sieht dabei die Adresse deines Anschlusses. Die Vorschau liegt verschlüsselt in der Notiz, andere Geräte rufen nichts ab. Vorschau antippen → „Im Browser öffnen“ oder „Nur als Adresse zeigen“. Gesperrte Notizen bekommen keine Vorschau."),
-        tr("Gesperrte Notizen") to tr("Über „Mehr“ → „Notiz sperren“ schützt du eine Notiz mit deinem Notizen-Passwort. In den ") +
-            tr("Einstellungen kannst du das Entsperren mit Fingerabdruck, PIN oder Muster einschalten. Gesperrte Notizen ") +
-            tr("sperren sich nach 10 Minuten ohne Benutzung wieder. Geteilte Notizen können nicht gesperrt werden."),
-        tr("Auf dem Handy behalten") to tr("Notizen liegen auf deinem Handy und verschlüsselt auf dem Server. Wie lange der Inhalt ") +
-            tr("nach der letzten Benutzung auf dem Handy bleibt, stellst du pro Notiz (Mehr → „Auf dem Gerät behalten“) oder ") +
-            tr("für alle in den Einstellungen ein. Danach wird die Notiz beim Öffnen vom Server geladen. Angeheftete Notizen, ") +
-            tr("Listen und Boards bleiben immer auf dem Gerät."),
+        tr("Gesperrte Notizen") to tr("Über „Mehr“ → „Notiz sperren“ schützt du eine Notiz mit deinem Notizen-Passwort. In den Einstellungen kannst du das Entsperren mit Fingerabdruck, PIN oder Muster einschalten. Entsperrte Notizen sperren sich nach 5 Minuten ohne Benutzung wieder. Geteilte Notizen können nicht gesperrt werden. Der Titel bleibt sichtbar, auch im Lesezeichen. Der Inhalt nicht."),
+        tr("Auf dem Handy behalten") to tr("Notizen liegen auf deinem Handy und verschlüsselt auf dem Server. Wie lange der Inhalt nach der letzten Benutzung auf dem Handy bleibt, stellst du pro Notiz (Mehr → „Auf dem Gerät behalten“) oder für alle in den Einstellungen ein. Danach wird die Notiz beim Öffnen vom Server geladen. Angeheftete Notizen, Listen und Boards bleiben immer auf dem Gerät."),
         tr("Gelöschte Notizen") to tr("Gelöschte Notizen liegen 30 Tage in „Zuletzt gelöscht“ und lassen sich dort wiederherstellen."),
     ),
     tr("Teilen") to listOf(
-        tr("Personen verifizieren") to tr("Bevor du etwas teilst, verifiziert ihr euch einmal: Einstellungen → „Personen“ → Person antippen. ") +
-            tr("Dein Gerät zeigt einen Code, die andere Person tippt ihn ein oder scannt den QR-Code. So kann niemand – auch ") +
-            tr("nicht der Server – euch einen falschen Schlüssel unterschieben."),
-        tr("Etwas teilen") to tr("Ordner, Liste, Board oder Notiz lange gedrückt halten → „Teilen …“ und die Personen auswählen. ") +
-            tr("Wird ein Ordner geteilt, gilt das für alle Notizen darin. Entfernst du jemanden, bekommt die Freigabe einen neuen Schlüssel: Deine Inhalte werden sofort neu verschlüsselt, die anderer Personen beim nächsten Abgleich ihrer Besitzer. Bis dahin liefert der Server sie nur noch an die Verbliebenen aus."),
+        tr("Personen verifizieren") to tr("Bevor du etwas teilst, verifiziert ihr euch einmal: Einstellungen → „Personen“ → Person antippen. Dein Gerät zeigt einen Code, die andere Person tippt ihn ein oder scannt den QR-Code. So kann niemand – auch nicht der Server – euch einen falschen Schlüssel unterschieben."),
+        tr("Etwas teilen") to tr("Ordner, Liste, Board oder Notiz lange gedrückt halten → „Teilen …“ und die Personen auswählen. Wird ein Ordner geteilt, gilt das für alle Notizen darin. Entfernst du jemanden, bekommt die Freigabe einen neuen Schlüssel: Deine Inhalte werden sofort neu verschlüsselt, die anderer Personen beim nächsten Abgleich ihrer Besitzer. Bis dahin gibt der Server sie nur noch an die übrigen Personen weiter."),
     ),
     tr("Listen und Aufgaben") to listOf(
         tr("Listen") to tr("Einträge unten eintippen – sie landen automatisch in der passenden Warengruppe. Abgehakt wird mit dem Kreis."),
         tr("Aufgaben-Board") to tr("Karte antippen für Fälligkeit, Zuständigkeit, Priorität, Farbe und Notizen; lange drücken zum Verschieben."),
-        tr("Entwicklungsprojekt") to tr("Board in der Übersicht lange drücken → „Als Entwicklungsprojekt führen“. Dann zeigen die Karten ") +
-            tr("ihre Kurz-ID (zum Zitieren in Commits und Berichten) und im Dialog den Verlauf: wer die Karte wann in welche ") +
-            tr("Spalte geschoben hat. Unter „Verifikation“ hängst du Nachweise an – Prüfprotokolle, Screenshots, Messdaten. ") +
-            tr("Sie liegen verschlüsselt an der Karte, mit Zeitpunkt, Person und Prüfsumme (SHA-256). ") +
-            tr("Für einfache Boards bleibt alles wie gewohnt."),
-        tr("Pläne") to tr("Reiter „Pläne“ → „+“ und eine Vorlage wählen: Stundenplan, Schichtplan, Putzplan, OP-/Raumplan oder Projektplan. ") +
-            tr("Raster: Zelle antippen für Text und Farbe, Zeilen- und Spaltenköpfe zum Einfügen, Verschieben und Löschen. ") +
-            tr("Projektplan: „…“ → „Reihenfolge ändern“ oder „Nach Datum sortieren“; verschiebst du einen Meilenstein, bleibt der alte ") +
-            tr("Termin blass sichtbar und das Plan-PDF listet die Verschiebung. „…“ → „Als PDF teilen …“ zum Aushängen."),
-        tr("Bericht") to tr("Board lange drücken → „Bericht teilen (PDF)“: der aktuelle Stand als PDF, z. B. als Nachweis für Kunden. ") +
-            tr("Bei Entwicklungsprojekten mit Traceability-Matrix (Karte ↔ Commits ↔ Verifikation ↔ Abnahme); Nachweise stehen mit Prüfsumme darin, Bilder eingebettet."),
+        tr("Entwicklungsprojekt") to tr("Board in der Übersicht lange drücken → „Als Entwicklungsprojekt führen“. Dann zeigen die Karten ihre Kurz-ID (zum Zitieren in Commits und Berichten) und im Dialog den Verlauf: wer die Karte wann in welche Spalte geschoben hat. Unter „Verifikation“ hängst du Nachweise an – Prüfprotokolle, Screenshots, Messdaten. Sie liegen verschlüsselt an der Karte, mit Zeitpunkt, Person und Prüfsumme (SHA-256). Für einfache Boards bleibt alles wie gewohnt."),
+        tr("Pläne") to tr("Reiter „Pläne“ → „+“ und eine Vorlage wählen: Stundenplan, Schichtplan, Putzplan, OP-/Raumplan oder Projektplan. Raster: Zelle antippen für Text und Farbe, Zeilen- und Spaltenköpfe zum Einfügen, Verschieben und Löschen. Projektplan: „…“ → „Reihenfolge ändern“ oder „Nach Datum sortieren“; verschiebst du einen Meilenstein, bleibt der alte Termin blass sichtbar und das Plan-PDF listet die Verschiebung. „…“ → „Als PDF teilen …“ zum Aushängen."),
+        tr("Bericht") to tr("Board lange drücken → „Bericht teilen (PDF)“: der aktuelle Stand als PDF, z. B. als Nachweis für Kunden. Bei Entwicklungsprojekten enthält er auch die Traceability-Matrix (Karte ↔ Commits ↔ Verifikation ↔ Abnahme) und die Nachweise mit Prüfsumme. Bilder sind eingebettet."),
     ),
     tr("Agiles Arbeiten") to listOf(
         tr("Das agile Manifest") to tr("Manifest für Agile Softwareentwicklung\n\nWir erschließen bessere Wege, Software zu entwickeln, indem wir es selbst tun und anderen dabei helfen. Durch diese Tätigkeit haben wir diese Werte zu schätzen gelernt:\n\nIndividuen und Interaktionen mehr als Prozesse und Werkzeuge\nFunktionierende Software mehr als umfassende Dokumentation\nZusammenarbeit mit dem Kunden mehr als Vertragsverhandlung\nReagieren auf Veränderung mehr als das Befolgen eines Plans\n\nDas heißt, obwohl wir die Werte auf der rechten Seite wichtig finden, schätzen wir die Werte auf der linken Seite höher ein.\n\nKent Beck, Mike Beedle, Arie van Bennekum, Alistair Cockburn, Ward Cunningham, Martin Fowler, James Grenning, Jim Highsmith, Andrew Hunt, Ron Jeffries, Jon Kern, Brian Marick, Robert C. Martin, Steve Mellor, Ken Schwaber, Jeff Sutherland, Dave Thomas\n\n© 2001, the above authors – this declaration may be freely copied in any form, but only in its entirety through this notice.\n\nWortlaut und deutsche Übersetzung: agilemanifesto.org/iso/de/manifesto.html"),
@@ -774,9 +756,7 @@ private val HELP = listOf(
         tr("Agil arbeiten mit LiNotes") to tr("Ein Board zeigt den Arbeitsfluss auf einen Blick: Spalten wie „Offen – In Arbeit – Erledigt“, jede Karte ein kleines, abgeschlossenes Stück Arbeit. So passen die vier Werte dazu:\n• Individuen und Interaktionen: Boards teilen, Karten zuweisen und mit @-Erwähnungen ins Gespräch holen – LiNotes unterstützt das Gespräch, ersetzt es aber nicht.\n• Funktionierende Software: Karten klein schneiden und erst nach „Erledigt“ schieben, wenn es wirklich funktioniert; bei Entwicklungsprojekten belegen Nachweise das.\n• Zusammenarbeit mit dem Kunden: Auftraggeber ins Board einladen: Sie schreiben Wünsche als Karten und nehmen selbst ab – z. B. so vereinbart, dass nur sie nach „Erledigt“ schieben.\n• Reagieren auf Veränderung: Prioritäten jederzeit ändern und Karten umsortieren; Pläne zeigen verschobene Meilensteine offen, statt sie zu verstecken.\n\nRegelmäßig reflektieren: den Bericht als PDF erzeugen und gemeinsam durchgehen – was lief gut, was ändern wir? Dokumentation nur so viel wie nötig: Auswirkungsanalyse, Verifikation und Nachweise sind für Projekte gedacht, die sie brauchen (z. B. nach ISO 26262 oder Automotive SPICE) – einfache Boards bleiben schlank."),
     ),
     tr("Datenschutz") to listOf(
-        tr("Was der Server weiß") to tr("Alles – Notizen, Listen, Boards, Ordnernamen und Bilder – wird auf deinem Gerät verschlüsselt, ") +
-            tr("bevor es den Server erreicht. Der Server sieht nur, dass es Einträge gibt, wie groß sie sind und wann sie ") +
-            tr("geändert wurden – nicht, was darin steht."),
+        tr("Was der Server weiß") to tr("Alles – Notizen, Listen, Boards, Ordnernamen und Bilder – wird auf deinem Gerät verschlüsselt, bevor es den Server erreicht. Der Server sieht nur, dass es Einträge gibt, wie groß sie sind und wann sie geändert wurden – nicht, was darin steht."),
     ),
 )
 

@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 /** LiNotes' own symbols (same shapes as on Linux), drawn on a 16×16 grid. */
 enum class Glyph { Folder, FolderShared, Notes, Lock, LockOpen, Trash, Compose, Checklist, Format, Photo, Share, Cart,
     Board, Tag, Pin, Plus, More, Back, Chevron, Search, Person, Cloud, CloudOff, Close, Gear, Grid, ListLines,
-    FolderPlus, Key, Fingerprint, Password, UpDown, Mic, Table, Export, Globe, Archive }
+    FolderPlus, Key, Fingerprint, Password, UpDown, Mic, Table, Export, Globe, Archive, Calendar, Bookmark }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) {
@@ -124,6 +124,14 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, s: Float) {
             for (y in listOf(6.2f, 9.8f)) drawLine(color, p(1.5f, y), p(14.5f, y), 1.1f * s)
             for (x in listOf(5.8f, 10.2f)) drawLine(color, p(x, 2.5f), p(x, 13.5f), 1.1f * s)
         }
+        Glyph.Bookmark -> drawPath(path { m(4f, 1.8f); l(12f, 1.8f); l(12f, 14.2f); l(8f, 10.8f); l(4f, 14.2f); l(4f, 1.8f) }, color, style = line())
+        Glyph.Calendar -> {
+            // a sheet with its two rings, the band of the month and one day marked
+            rrect(1.8f, 3f, 12.4f, 11.2f, 2f)
+            drawLine(color, p(1.8f, 6.6f), p(14.2f, 6.6f), 1.2f * s)
+            for (x in listOf(5f, 11f)) drawLine(color, p(x, 1.6f), p(x, 4.2f), 1.35f * s, StrokeCap.Round)
+            drawCircle(color, 1.35f * s, p(8f, 10.4f))
+        }
         Glyph.Mic -> {
             rrect(5.5f, 1.5f, 5f, 8.5f, 2.5f)
             drawPath(path { m(3f, 7.5f); c(3f, 13f, 13f, 13f, 13f, 7.5f) }, color, style = line())
@@ -216,19 +224,22 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, s: Float) {
 /** The round check button of Reminders / Notes checklists. */
 @Composable
 fun CheckCircleIcon(checked: Boolean, accent: Color, ring: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(size)) {
-        val radius = this.size.minDimension / 2 - 1.5f
-        val center = Offset(this.size.width / 2, this.size.height / 2)
-        if (checked) {
-            drawCircle(accent, radius, center, style = Fill)
-            val path = Path().apply {
-                moveTo(center.x - radius * 0.45f, center.y + radius * 0.02f)
-                lineTo(center.x - radius * 0.1f, center.y + radius * 0.38f)
-                lineTo(center.x + radius * 0.5f, center.y - radius * 0.35f)
-            }
-            drawPath(path, Color.White, style = Stroke(2.2f * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        } else {
-            drawCircle(ring, radius, center, style = Stroke(1.6f * density))
+    Canvas(modifier.size(size)) { checkCircle(checked, accent, ring) }
+}
+
+/** The check mark is white on every colour, as in notes (card 3ff0061d): the filled circle already tells it apart. */
+fun DrawScope.checkCircle(checked: Boolean, accent: Color, ring: Color) {
+    val radius = size.minDimension / 2 - 1.5f
+    val center = Offset(size.width / 2, size.height / 2)
+    if (checked) {
+        drawCircle(accent, radius, center, style = Fill)
+        val path = Path().apply {
+            moveTo(center.x - radius * 0.45f, center.y + radius * 0.02f)
+            lineTo(center.x - radius * 0.1f, center.y + radius * 0.38f)
+            lineTo(center.x + radius * 0.5f, center.y - radius * 0.35f)
         }
+        drawPath(path, Color.White, style = Stroke(2.2f * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    } else {
+        drawCircle(ring, radius, center, style = Stroke(1.6f * density))
     }
 }

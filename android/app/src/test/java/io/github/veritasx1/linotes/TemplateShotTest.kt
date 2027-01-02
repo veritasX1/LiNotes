@@ -34,7 +34,7 @@ class TemplateShotTest {
     @Test
     fun fromTemplate() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         sync.put("note", JSONObject().put("folder", Model.privateFolder(sync.userId)).put("created", Model.now()).put("modified", Model.now())
             .put("template", true).put("body", JSONArray().put(JSONObject().put("t", "title").put("x", "Wochenbericht {{Datum}}"))))

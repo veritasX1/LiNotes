@@ -16,24 +16,17 @@
 .lang-foot a[aria-current] { color: inherit; }
 @media (max-width: 900px) { .lang-switch { display: none; } }
 </style>
-<script>
-(function () {
-  try {
-    if (document.referrer.indexOf(location.origin) === 0) return;
-    var l = ((navigator.languages && navigator.languages[0]) || navigator.language || "").slice(0, 2).toLowerCase();
-    if (l === "de") return;
-    location.replace((l === "fr" ? "fr/" : "en/") + location.pathname.split("/").pop() + location.hash);
-  } catch (e) {}
-})();
-</script><!--/lang-->
+<!--/lang-->
 <link rel="stylesheet" href="/leiste.css">
 <script src="/leiste.js" defer></script>
 </head>
 <body>
+<style>.sprung{position:fixed;left:12px;top:-80px;z-index:1000;padding:12px 18px;border-radius:12px;background:#1f62d0;color:#fff;font-weight:600}.sprung:focus{top:8px}</style><a class="sprung" href="#inhalt">Zum Inhalt springen</a>
 
 <div class="apps">
   <nav class="wrap" aria-label="Projekte">
     <a class="apps-start" href="https://lisoftware.de/">LiSoftware</a>
+    <a class="apps-ueber" href="https://lisoftware.de/ueber/">Über uns</a>
     <a href="https://lisoftware.de/linotes/" aria-current="page">LiNotes</a>
     <a href="https://lisoftware.de/lichat/">LiChat</a>
     <a href="https://lisoftware.de/prevux/">Prevux</a>
@@ -41,9 +34,16 @@
     <a href="https://lisoftware.de/licida/">LiCida</a>
     <a href="https://lisoftware.de/lical/">LiCal</a>
     <a href="https://lisoftware.de/lidio/">LiDio</a>
+    <a href="https://lisoftware.de/limby/">LiMby</a>
+    <a href="https://lisoftware.de/limail/">LiMail</a>
+    <a href="https://lisoftware.de/limap/">LiMap</a>
+    <a href="https://lisoftware.de/licam/">LiCam</a>
+    <a href="https://lisoftware.de/liburn/">LiBurn</a>
+    <a href="https://lisoftware.de/lilaunch/">LiLaunch</a>
+    <a href="https://lisoftware.de/liflow/">LiFlow</a>
     <a href="https://lisoftware.de/safetynet/">SafetyNet</a>
-  <!--lang--><span class="lang-switch"><a href="./" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/" hreflang="en" lang="en">EN</a><a href="fr/" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
   </nav>
+  <!--lang--><span class="lang-switch"><a href="./" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/" hreflang="en" lang="en">EN</a><a href="fr/" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
 </div>
 
 <header class="nav">
@@ -62,7 +62,7 @@
   </div>
 </header>
 
-<main>
+<main id="inhalt">
 
 <!-- HERO -->
 <section class="hero">
@@ -340,18 +340,18 @@
     <div class="section-head reveal">
       <p class="eyebrow">Laden</p>
       <h2 class="headline">Herunterladen</h2>
-      <p class="lead">Kostenlos, Version 2.3.0 für Android und Ubuntu, mit oder ohne eigenen Server.</p>
+      <p class="lead">Kostenlos, Version 2.3.3 für Android und Ubuntu, mit oder ohne eigenen Server.</p>
     </div>
     <div class="downloads">
       <div class="download reveal">
         <h3>Android</h3>
-        <div class="meta">Ab Android 8 · rund 12 MB</div>
+        <div class="meta">Ab Android 8 · rund 11 MB</div>
         <div class="grow">
           <p>Am bequemsten über F-Droid, dann kommen Updates automatisch.</p>
           <a href="fdroidrepos://lisoftware.de/fdroid/repo?fingerprint=8DA9DEF44C65856A1B098DB7BF876D48514997EF17C7256E23E91EAC6C486500">Quelle in F-Droid hinzufügen ›</a>
-          <img class="qr" src="fdroid-qr.svg" alt="QR-Code der F-Droid-Paketquelle">
+          <img class="qr" src="/fdroid/qr.svg" alt="QR-Code der F-Droid-Paketquelle">
         </div>
-        <a class="btn" href="download/LiNotes-2.3.0.apk">APK laden</a>
+        <a class="btn" href="download/LiNotes-2.3.3.apk">APK laden</a>
         <details><summary>Fingerabdrücke</summary>
           <p>Paketquelle: <code style="word-break: break-all">8DA9DEF44C65856A1B098DB7BF876D48514997EF17C7256E23E91EAC6C486500</code></p>
           <p>App-Signatur (SHA-256): <code style="word-break: break-all">4673c3322dbd4ebbde9746b3f3fe5ccbb06414147797089a394c417b1f0f0819</code></p>
@@ -362,16 +362,16 @@
         <div class="meta">Ubuntu 26.04 und neuer, andere Systeme mit GTK 4 und libadwaita 1.8</div>
         <div class="grow">
           <div class="terminal" data-copy="sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-secret-1 python3-cryptography gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good poppler-utils
-wget https://lisoftware.de/linotes/download/linotes-ubuntu-2.3.0.tar.gz
-tar xzf linotes-ubuntu-2.3.0.tar.gz -C ~/.local/share
+wget https://lisoftware.de/linotes/download/linotes-ubuntu-2.3.3.tar.gz
+tar xzf linotes-ubuntu-2.3.3.tar.gz -C ~/.local/share
 ~/.local/share/linotes/install.sh"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div><pre><span class="p">$</span> sudo apt install python3-gi gir1.2-gtk-4.0 \
     gir1.2-adw-1 gir1.2-secret-1 python3-cryptography \
     gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good poppler-utils
-<span class="p">$</span> wget https://lisoftware.de/linotes/download/linotes-ubuntu-2.3.0.tar.gz
-<span class="p">$</span> tar xzf linotes-ubuntu-2.3.0.tar.gz -C ~/.local/share
+<span class="p">$</span> wget https://lisoftware.de/linotes/download/linotes-ubuntu-2.3.3.tar.gz
+<span class="p">$</span> tar xzf linotes-ubuntu-2.3.3.tar.gz -C ~/.local/share
 <span class="p">$</span> ~/.local/share/linotes/install.sh</pre></div>
         </div>
-        <a class="btn" href="download/linotes-ubuntu-2.3.0.tar.gz">Paket laden</a>
+        <a class="btn" href="download/linotes-ubuntu-2.3.3.tar.gz">Paket laden</a>
       </div>
       <div class="download reveal d2">
         <h3>Eigener Server</h3>
@@ -383,7 +383,7 @@ tar xzf linotes-ubuntu-2.3.0.tar.gz -C ~/.local/share
         <a class="btn" href="server.html">Zur Anleitung</a>
       </div>
     </div>
-    <p class="center" style="margin-top: 10px; color: var(--muted); font-size: 15px">Prüfsummen: <a href="download/SHA256SUMS">SHA256SUMS</a> · Quelltext und alle Versionen auf <a href="https://github.com/veritasX1/LiNotes">GitHub</a> · Fragen? Die <a href="hilfe.html">Hilfe</a> zeigt jede Funktion Schritt für Schritt.</p>
+    <p class="center" style="margin-top: 10px; color: var(--muted); font-size: 15px">Prüfsummen: <a href="download/SHA256SUMS">SHA256SUMS</a> · auch als <a href="https://github.com/veritasX1/LiNotes/releases/tag/v2.3.3">GitHub-Release</a> · Quelltext und alle Versionen auf <a href="https://github.com/veritasX1/LiNotes">GitHub</a> · Fragen? Die <a href="hilfe.html">Hilfe</a> zeigt jede Funktion Schritt für Schritt.</p>
   </div>
 </section>
 
@@ -411,6 +411,7 @@ tar xzf linotes-ubuntu-2.3.0.tar.gz -C ~/.local/share
     </div>
   </div>
 <!--lang--><div class="wrap lang-foot"><a href="./" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/" hreflang="en" lang="en">EN</a><a href="fr/" hreflang="fr" lang="fr">FR</a></div><!--/lang-->
+<!--impressum--><div class="wrap" style="text-align:center;padding-top:18px;font-size:14px"><a href="https://lisoftware.de/ueber/" style="display:inline-block;padding:8px 10px">Über LiSoftware</a><a href="https://lisoftware.de/projektplan/linotes/" style="display:inline-block;padding:8px 10px">Projektplan</a><a href="https://lisoftware.de/impressum/" style="display:inline-block;padding:8px 10px">Impressum</a></div><!--/impressum-->
 </footer>
 
 <script src="site.js"></script>

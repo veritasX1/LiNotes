@@ -52,7 +52,7 @@ def wait_message(api, channel, after, role, timeout, cancelled=lambda: False):
             if message["role"] == role:
                 return message
             after = message["seq"]
-    raise PairingError(_("Zeitüberschreitung"))
+    raise PairingError(_("Das andere Gerät hat nicht rechtzeitig geantwortet. Bitte versuche es noch einmal."))
 
 
 def payload_key(ke):
@@ -148,7 +148,7 @@ class VerifyShow:
             raise PairingError(_("Der eingegebene Code war falsch."))
         peer = _peer_public(users, self.other_id)
         if not hmac.compare_digest(reply.get("m", ""), mac(ke, VERIFY_B, peer)):
-            raise PairingError(_("Der Schlüssel des anderen Accounts stimmt nicht mit dem Server überein!"))
+            raise PairingError(_("Der Schlüssel dieser Person passt nicht zu dem, den der Server nennt. Teile vorerst nichts und frag bei ihr nach."))
         self.api.relay_post(self.channel, "A", json.dumps({"c": confirmation.hex(), "m": mac(ke, VERIFY_A, my_public)}))
         return e2e.fingerprint(peer)
 
@@ -165,5 +165,5 @@ def verify_enter(api, channel, code, other_id, my_public, users):
         raise PairingError(_("Der Code war falsch."))
     peer = _peer_public(users, other_id)
     if not hmac.compare_digest(done.get("m", ""), mac(ke, VERIFY_A, peer)):
-        raise PairingError(_("Der Schlüssel des anderen Accounts stimmt nicht mit dem Server überein!"))
+        raise PairingError(_("Der Schlüssel dieser Person passt nicht zu dem, den der Server nennt. Teile vorerst nichts und frag bei ihr nach."))
     return e2e.fingerprint(peer)

@@ -21,13 +21,13 @@ def main():
     assert plans.today_column(dates, TODAY) == 1
 
     weeks = {"cols": {"type": "weeks", "count": 3}, "rows": ["Bad", "Küche", "Müll"],
-             "rot": {"people": ["Olaf", "Erika"], "start": "2026-09-28"}}
+             "rot": {"people": ["Otto", "Erika"], "start": "2026-09-28"}}
     assert plans.column_labels(weeks, TODAY) == ["KW 41 · 05.10.", "KW 42 · 12.10.", "KW 43 · 19.10."]
     # rotation started the week before: week index 1 now
-    assert [plans.cell_text(weeks, r, 0, TODAY) for r in range(3)] == ["Erika", "Olaf", "Erika"]
-    assert [plans.cell_text(weeks, 0, c, TODAY) for c in range(3)] == ["Erika", "Olaf", "Erika"]
+    assert [plans.cell_text(weeks, r, 0, TODAY) for r in range(3)] == ["Erika", "Otto", "Erika"]
+    assert [plans.cell_text(weeks, 0, c, TODAY) for c in range(3)] == ["Erika", "Otto", "Erika"]
     changed = plans.set_cell(weeks, 0, 0, "Gast")
-    assert plans.cell_text(changed, 0, 0, TODAY) == "Gast" and plans.cell_text(changed, 1, 0, TODAY) == "Olaf"
+    assert plans.cell_text(changed, 0, 0, TODAY) == "Gast" and plans.cell_text(changed, 1, 0, TODAY) == "Otto"
 
     free = {"cols": {"type": "free", "labels": ["A", "B"]}, "rows": ["x", "y"]}
     free = plans.set_cell(free, 1, 1, "z", "blue")

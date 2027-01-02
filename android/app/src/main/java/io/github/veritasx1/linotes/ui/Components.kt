@@ -1,5 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import io.github.veritasx1.linotes.i18n.tr
 
 import androidx.compose.animation.AnimatedVisibility
@@ -44,6 +46,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +60,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -107,6 +112,10 @@ fun LargeTitleScreen(
     }
 }
 
+/** From here on words need more room than beside each other: buttons stand one below the other, like on the iPhone. */
+val largeText: Boolean @Composable get() = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+
+/** At least 44 dp high; with large text as high as its words need – never cut off. */
 @Composable
 fun NavBar(
     title: String,
@@ -117,11 +126,12 @@ fun NavBar(
     background: Color = palette.background,
 ) {
     val colors = palette
+    val large = largeText
     Column(Modifier.background(if (showDivider) colors.bar else background).statusBarsPadding()) {
         // Back button and actions keep their width; the title gets the space between them,
         // centered on the screen as long as it fits (like UINavigationBar).
         Layout(
-            modifier = Modifier.fillMaxWidth().height(44.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
             content = {
                 Box {
                     if (onBack != null) {
@@ -145,15 +155,15 @@ fun NavBar(
             },
         ) { measurables, constraints ->
             val width = constraints.maxWidth
-            val height = constraints.maxHeight
             val loose = constraints.copy(minWidth = 0, minHeight = 0)
             val actionsPlaceable = measurables[2].measure(loose.copy(maxWidth = width / 2))
-            val backPlaceable = measurables[0].measure(loose.copy(maxWidth = (width - actionsPlaceable.width) * 2 / 3))
+            val backPlaceable = measurables[0].measure(loose.copy(maxWidth = (width - actionsPlaceable.width).let { if (large && title.isEmpty()) it else it * 2 / 3 }))
             val gap = 8.dp.roundToPx()
             val side = maxOf(backPlaceable.width, actionsPlaceable.width) + gap
             val centered = width - 2 * side
             val titleWidth = if (centered >= width / 3) centered else (width - backPlaceable.width - actionsPlaceable.width - 2 * gap).coerceAtLeast(0)
             val titlePlaceable = measurables[1].measure(loose.copy(minWidth = titleWidth, maxWidth = titleWidth))
+            val height = maxOf(constraints.minHeight, backPlaceable.height, maxOf(titlePlaceable.height, actionsPlaceable.height))
             val titleX = if (centered >= width / 3) side else backPlaceable.width + gap
             layout(width, height) {
                 backPlaceable.place(0, (height - backPlaceable.height) / 2)
@@ -255,6 +265,9 @@ fun GroupRow(
     onClick: (() -> Unit)? = null,
 ) {
     val colors = palette
+    // With large type a longer value goes under the name instead of pushing it away (like iOS, 1099bee8).
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+    val below = (detail?.length ?: 0) > 4 && large
     Column(
         Modifier.fillMaxWidth().then(modifier).combinedClickable(
             enabled = onClick != null || onLongClick != null,
@@ -270,10 +283,13 @@ fun GroupRow(
                 Spacer(Modifier.width(14.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(title, style = Type.body, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subtitle != null) Text(subtitle, style = Type.subheadline, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = Type.body, color = titleColor, maxLines = if (large) 5 else 2, overflow = TextOverflow.Ellipsis)
+                if (below) Text(detail!!, style = Type.body, color = colors.secondary)
+                if (subtitle != null) Text(subtitle, style = Type.subheadline, color = colors.secondary, maxLines = if (large) 3 else 1, overflow = TextOverflow.Ellipsis)
             }
-            if (detail != null) Text(detail, style = Type.body, color = colors.secondary)
+            if (detail != null && !below) Text(detail, style = Type.body, color = colors.secondary)
+            // room between the text and the switch (52b512d9: the date touched it)
+            if (detail != null && !below && trailing != null) Spacer(Modifier.width(12.dp))
             trailing?.invoke()
             if (chevron) {
                 Spacer(Modifier.width(6.dp))
@@ -293,13 +309,13 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String =
                 focus: androidx.compose.ui.focus.FocusRequester? = null) {
     val colors = palette
     Row(
-        modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp)).background(colors.fill).padding(horizontal = 8.dp),
+        modifier.fillMaxWidth().heightIn(min = 36.dp).clip(RoundedCornerShape(10.dp)).background(colors.fill).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GlyphIcon(Glyph.Search, colors.secondary, 16.dp)
         Spacer(Modifier.width(6.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text(placeholder, style = Type.body, color = colors.secondary)
+            if (value.isEmpty()) Text(placeholder, style = Type.body, color = colors.secondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             BasicTextField(value, onChange, singleLine = true, textStyle = Type.body.copy(color = colors.label),
                 cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier.fillMaxWidth().let { if (focus != null) it.focusRequester(focus) else it })
@@ -346,12 +362,35 @@ fun InputRow(
 fun PrimaryButton(label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = palette
     Box(
-        modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(12.dp))
+        modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(12.dp))
             .background(if (enabled) colors.accent else colors.fill)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = Type.headline, color = if (enabled) Color.White else colors.secondary)
+        Text(label, style = Type.headline, color = if (enabled) onColor(colors.accent) else colors.secondary, textAlign = TextAlign.Center)
+    }
+}
+
+class DialogButton(val label: String, val color: Color? = null, val bold: Boolean = false, val enabled: Boolean = true, val onClick: () -> Unit)
+
+/** The buttons at the bottom of a dialog: side by side; with large text one below the other, the last one on top as on the iPhone. */
+@Composable
+fun DialogButtons(buttons: List<DialogButton>) {
+    val colors = palette
+    @Composable fun one(b: DialogButton, modifier: Modifier) = Box(
+        modifier.clickable(enabled = b.enabled, role = Role.Button, onClick = b.onClick).padding(horizontal = 6.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Text(b.label, style = if (b.bold) Type.headline else Type.body, color = b.color ?: colors.accentText, textAlign = TextAlign.Center)
+    }
+    if (largeText) Column(Modifier.fillMaxWidth()) {
+        buttons.asReversed().forEachIndexed { i, b ->
+            if (i > 0) HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
+            one(b, Modifier.fillMaxWidth().heightIn(min = 46.dp))
+        }
+    } else Row(Modifier.fillMaxWidth().height(46.dp)) {
+        buttons.forEachIndexed { i, b ->
+            if (i > 0) Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
+            one(b, Modifier.weight(1f).fillMaxSize())
+        }
     }
 }
 
@@ -366,7 +405,7 @@ fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = palette
     Column(Modifier.fillMaxWidth().background(colors.bar)) {
         HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(54.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = 54.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             items.forEachIndexed { index, item ->
                 val active = index == selected
                 Column(
@@ -381,7 +420,7 @@ fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
                         if (item.badge > 0) {
                             Box(
                                 Modifier.align(Alignment.TopEnd).padding(start = 18.dp).clip(RoundedCornerShape(9.dp))
-                                    .background(colors.red).padding(horizontal = 5.dp),
+                                    .background(LightPalette.red).padding(horizontal = 5.dp),     // also in the dark: white on the brighter red has 3,4:1
                             ) { Text("${item.badge}", style = Type.caption.copy(fontWeight = FontWeight.SemiBold), color = Color.White) }
                         }
                     }
@@ -404,22 +443,30 @@ fun AlertDialog(
     confirm: String,
     destructive: Boolean = false,
     fields: List<AlertField> = emptyList(),
+    cancel: Boolean = true,
+    dismiss: String = tr("Abbrechen"),
+    confirmEnabled: Boolean = true,
+    problem: String? = null,          // what is wrong with what was typed: the window stays, with everything in it
     onDismiss: () -> Unit,
     onConfirm: (List<String>) -> Unit,
 ) {
     val colors = palette
-    val values = remember { fields.map { mutableStateOf(it.initial) } }
+    // Typed text outlasts a turn of the phone (card 9250058b); passwords and what is for a locked note are not given to Android for that.
+    val values = if (fields.any { it.password || it.secret }) remember { fields.map { mutableStateOf(it.initial) } }
+        else rememberSaveable(saver = listSaver<List<androidx.compose.runtime.MutableState<String>>, String>({ all -> all.map { it.value } }, { all -> all.map { mutableStateOf(it) } })) { fields.map { mutableStateOf(it.initial) } }
     val focus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.width(290.dp).clip(RoundedCornerShape(14.dp)).background(if (colors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F2)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // Large text above the keyboard: the words scroll, the buttons stay.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(title, style = Type.headline, color = colors.label, textAlign = TextAlign.Center)
                 if (message != null) {
                     Spacer(Modifier.height(4.dp))
-                    Text(message, style = Type.footnote, color = colors.label, textAlign = TextAlign.Center)
+                    Text(message, style = Type.footnote, color = colors.label, textAlign = TextAlign.Center,
+                        modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()))
                 }
                 fields.forEachIndexed { index, field ->
                     Spacer(Modifier.height(10.dp))
@@ -437,23 +484,20 @@ fun AlertDialog(
                         )
                     }
                 }
+                if (problem != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(problem, style = Type.footnote, color = colors.red, textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Row(Modifier.fillMaxWidth().height(46.dp)) {
-                Box(Modifier.weight(1f).fillMaxSize().clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-                    Text(tr("Abbrechen"), style = Type.body, color = colors.accentText)
-                }
-                Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
-                Box(
-                    Modifier.weight(1f).fillMaxSize().clickable { onConfirm(values.map { it.value }) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(confirm, style = Type.headline, color = if (destructive) colors.red else colors.accentText)
-                }
-            }
+            DialogButtons(listOfNotNull(
+                if (cancel) DialogButton(dismiss, onClick = onDismiss) else null,
+                DialogButton(confirm, if (!confirmEnabled) colors.tertiary else if (destructive) colors.red else colors.accentText, bold = true, enabled = confirmEnabled) { onConfirm(values.map { it.value }) }))
         }
+        // In here: outside the dialog this can run before the field is there, and that ends the app.
+        if (fields.isNotEmpty()) LaunchedEffect(Unit) { focus.requestFocus() }
     }
-    if (fields.isNotEmpty()) LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
 /** Full-screen dialogs are sized for the whole display but placed below the
@@ -475,39 +519,44 @@ fun UseWholeScreen() {
     }
 }
 
-data class AlertField(val placeholder: String, val initial: String = "", val password: Boolean = false)
+data class AlertField(val placeholder: String, val initial: String = "", val password: Boolean = false, val secret: Boolean = false)      // secret: typed for a locked note, kept nowhere else
 
 data class SheetAction(val label: String, val destructive: Boolean = false, val onClick: () -> Unit)
 
+/** [dismissAfter]: the action comes instead of onDismiss – it may open something else in the place of this sheet.
+ *  [leading]: the entries begin at the left, for lists with levels. More entries than fit can be scrolled. */
 @Composable
-fun ActionSheet(title: String?, actions: List<SheetAction>, onDismiss: () -> Unit) {
+fun ActionSheet(title: String?, actions: List<SheetAction>, dismissAfter: Boolean = false, leading: Boolean = false, onDismiss: () -> Unit) {
     val colors = palette
     val sheet = if (colors.dark) Color(0xFF2C2C2E) else Color(0xFFF7F7F7)
     // Draw behind the system bars ourselves so navigationBarsPadding() gets real insets.
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         UseWholeScreen()
         Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)) {
-            Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(8.dp)) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(sheet)) {
+            Column(Modifier.align(Alignment.BottomCenter).statusBarsPadding().navigationBarsPadding().padding(8.dp)) {
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(sheet)) {
                     if (title != null) {
                         Text(title, style = Type.footnote.copy(fontWeight = FontWeight.SemiBold), color = colors.secondary,
                             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(14.dp))
                         HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
                     }
-                    actions.forEachIndexed { index, action ->
-                        Box(
-                            Modifier.fillMaxWidth().height(56.dp).clickable { onDismiss(); action.onClick() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(action.label, style = Type.body.copy(fontSize = Type.body.fontSize * 1.1f),
-                                color = if (action.destructive) colors.red else colors.accentText)
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        actions.forEachIndexed { index, action ->
+                            Box(
+                                Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { if (!dismissAfter) onDismiss(); action.onClick() }.padding(horizontal = if (leading) 20.dp else 8.dp, vertical = 8.dp),
+                                contentAlignment = if (leading) Alignment.CenterStart else Alignment.Center,
+                            ) {
+                                Text(action.label, style = Type.body.copy(fontSize = Type.body.fontSize * 1.1f), maxLines = if (leading && !largeText) 1 else Int.MAX_VALUE,
+                                    textAlign = if (leading) TextAlign.Start else TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis, color = if (action.destructive) colors.red else colors.accentText)
+                            }
+                            if (index < actions.lastIndex) HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
                         }
-                        if (index < actions.lastIndex) HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Box(
-                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(14.dp)).background(sheet).clickable(onClick = onDismiss),
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(sheet).clickable(onClick = onDismiss).padding(8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(tr("Abbrechen"), style = Type.headline.copy(fontSize = Type.body.fontSize * 1.1f), color = colors.accentText)
@@ -554,7 +603,7 @@ fun InlineCalendar(selected: java.time.LocalDate?, onPick: (java.time.LocalDate)
     val colors = palette
     val today = java.time.LocalDate.now()
     var month by remember(selected) { mutableStateOf(java.time.YearMonth.from(selected ?: today)) }
-    val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, java.util.Locale.GERMAN)
+    val monthName = month.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, java.util.Locale.forLanguageTag(io.github.veritasx1.linotes.i18n.I18n.language()))
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("$monthName ${month.year}", style = Type.headline, color = colors.label, modifier = Modifier.weight(1f).padding(start = 4.dp))
@@ -579,16 +628,16 @@ fun InlineCalendar(selected: java.time.LocalDate?, onPick: (java.time.LocalDate)
             Row(Modifier.fillMaxWidth()) {
                 for (column in 0 until 7) {
                     val number = row * 7 + column - offset + 1
-                    Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
                         if (number in 1..days) {
                             val date = month.atDay(number)
                             val chosen = date == selected
-                            Box(Modifier.size(38.dp).clip(CircleShape).background(if (chosen) colors.accent else Color.Transparent)
-                                .clickable(onClickLabel = "%02d.%02d.%d wählen".format(number, month.monthValue, month.year)) { onPick(date) },
+                            Box(Modifier.size(38.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.25f)).clip(CircleShape).background(if (chosen) colors.accent else Color.Transparent)
+                                .clickable(onClickLabel = tr("{date} wählen", "date" to io.github.veritasx1.linotes.data.Dates.full(date))) { onPick(date) },
                                 contentAlignment = Alignment.Center) {
                                 Text("$number", style = Type.body.copy(fontWeight = if (chosen || date == today) FontWeight.SemiBold else FontWeight.Normal),
                                     color = when {
-                                        chosen -> if (colors.dark) Color.Black else Color.White  // the dark accent is light yellow
+                                        chosen -> onColor(colors.accent)
                                         date == today -> colors.accentText
                                         else -> colors.label
                                     })

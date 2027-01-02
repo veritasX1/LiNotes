@@ -4,18 +4,107 @@ next cell (a new row after the last one), right-click adds or removes rows and c
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk, Pango
 from .i18n import _
 
+# A column is at least this wide (or as its longest word, up to WORD); an empty one has the width of 12 characters.
+NARROW, WORD, EMPTY = 72, 170, 124
+PADDING = 18
 
-class NoteTable(Gtk.Grid):
+
+def column_widths(natural, least, available):
+    """Column widths for [available] pixels: as wide as the text on one line if everything fits. Otherwise the columns
+    share the room by how much text they hold, none below its [least] – then the table is wider and scrolls sideways."""
+    if sum(natural) <= available:
+        return list(natural)
+    room = available - sum(least)
+    if room <= 0:
+        return list(least)
+    wish = [n - l for n, l in zip(natural, least)]
+    return [l + room * w // sum(wish) for l, w in zip(least, wish)]
+
+
+class Cell(Gtk.TextView):
+    """One cell: a single paragraph that wraps (card 36566e39 – an entry shows only the first characters)."""
+
+    def __init__(self, text, on_change):
+        super().__init__(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False, css_classes=["table-cell"],
+                         left_margin=8, right_margin=8, top_margin=6, bottom_margin=6)
+        self.get_buffer().set_text(text)
+        self.get_buffer().set_enable_undo(True)
+        self.get_buffer().connect("insert-text", self.on_insert)
+        self.get_buffer().connect("changed", lambda _buffer: on_change())
+
+    def on_insert(self, buffer, location, text, _length):
+        # A pasted line break would end the row in the plain-text form of the table ("x").
+        if "\n" in text or "\r" in text:
+            buffer.stop_emission_by_name("insert-text")
+            buffer.insert(location, " ".join(text.split("\n")).replace("\r", ""))
+
+    def get_text(self):
+        buffer = self.get_buffer()
+        return buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
+
+    def at_edge(self, down):
+        """The cursor is in the first / last visible line, so the arrow key leaves the cell."""
+        place = self.get_buffer().get_iter_at_mark(self.get_buffer().get_insert())
+        return not (self.forward_display_line(place) if down else self.backward_display_line(place))
+
+
+class NoteTable(Gtk.ScrolledWindow):
 
     def __init__(self, rows, on_change, on_delete):
-        super().__init__(css_classes=["note-table"], column_homogeneous=False, halign=Gtk.Align.START)
+        super().__init__(vscrollbar_policy=Gtk.PolicyType.NEVER, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                         propagate_natural_height=True, halign=Gtk.Align.START)
+        self.grid = Gtk.Grid(css_classes=["note-table"], halign=Gtk.Align.START, valign=Gtk.Align.START)
+        self.set_child(self.grid)
         self.on_change = on_change
         self.on_delete = on_delete
         self.cells = []
+        self.available = 600
+        self.fit_source = None
         self.build(rows)
+
+    # --- width ---
+
+    def fit(self, available):
+        """The editor has this much room for the table."""
+        self.available = max(NARROW, available)
+        self.fit_columns()
+
+    def fit_soon(self):
+        if self.fit_source is None:
+            self.fit_source = GLib.timeout_add(150, self.fit_columns)
+
+    def fit_columns(self):
+        if self.fit_source is not None:
+            GLib.source_remove(self.fit_source)
+            self.fit_source = None
+        natural, least = [], []
+        for column in zip(*self.cells):
+            wide, word = EMPTY, NARROW
+            for cell in column:
+                layout = cell.create_pango_layout(cell.get_text())
+                if cell.has_css_class("table-first-row"):
+                    bold = Pango.AttrList()
+                    bold.insert(Pango.attr_weight_new(Pango.Weight.SEMIBOLD))
+                    layout.set_attributes(bold)
+                wide = max(wide, layout.get_pixel_size()[0] + PADDING)
+                # The longest word: as narrow as the text gets when wrapped between words only.
+                layout.set_width(0)
+                layout.set_wrap(Pango.WrapMode.WORD)
+                word = max(word, min(WORD, layout.get_pixel_size()[0] + PADDING))
+            natural.append(wide)
+            least.append(min(word, wide))
+        widths = column_widths(natural, least, self.available - 2)
+        for row in self.cells:
+            for cell, width in zip(row, widths):
+                cell.set_size_request(width, -1)
+        needed = sum(widths) + 2
+        self.set_size_request(min(needed, self.available), -1)
+        # Room for the scroll bar below the last row.
+        self.grid.set_margin_bottom(12 if needed > self.available else 0)
+        return False
 
     # --- content ---
 
@@ -23,30 +112,34 @@ class NoteTable(Gtk.Grid):
         return [[cell.get_text() for cell in row] for row in self.cells]
 
     def build(self, rows, focus=None):
-        while (child := self.get_first_child()) is not None:
-            self.remove(child)
+        while (child := self.grid.get_first_child()) is not None:
+            self.grid.remove(child)
         self.cells = []
         for r, row in enumerate(rows):
             line = []
             for c, text in enumerate(row):
-                cell = Gtk.Entry(text=text, has_frame=False, width_chars=12, css_classes=["table-cell"])
+                cell = Cell(text, self.on_edit)
                 if r == 0:
                     cell.add_css_class("table-first-row")
-                cell.connect("changed", lambda _cell: self.on_change())
-                keys = Gtk.EventControllerKey()
+                keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
                 keys.connect("key-pressed", self.on_key, r, c)
                 cell.add_controller(keys)
-                menu = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+                menu = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY, propagation_phase=Gtk.PropagationPhase.CAPTURE)
                 menu.connect("pressed", self.on_menu, cell, r, c)
                 cell.add_controller(menu)
-                self.attach(cell, c, r, 1, 1)
+                self.grid.attach(cell, c, r, 1, 1)
                 line.append(cell)
             self.cells.append(line)
+        self.fit_columns()
         if focus is not None:
             r, c = focus
             r = min(max(r, 0), len(self.cells) - 1)
             c = min(max(c, 0), len(self.cells[0]) - 1)
             self.cells[r][c].grab_focus()
+
+    def on_edit(self):
+        self.fit_soon()
+        self.on_change()
 
     def change(self, rows, focus=None):
         self.build(rows, focus)
@@ -69,10 +162,11 @@ class NoteTable(Gtk.Grid):
             if r + 1 < rows:
                 self.cells[r + 1][c].grab_focus()
             return True
-        if keyval == Gdk.KEY_Up and r > 0:
+        plain = not state & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK)
+        if keyval == Gdk.KEY_Up and plain and r > 0 and self.cells[r][c].at_edge(False):
             self.cells[r - 1][c].grab_focus()
             return True
-        if keyval == Gdk.KEY_Down and r + 1 < rows:
+        if keyval == Gdk.KEY_Down and plain and r + 1 < rows and self.cells[r][c].at_edge(True):
             self.cells[r + 1][c].grab_focus()
             return True
         return False

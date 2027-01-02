@@ -50,7 +50,7 @@ class CardAttachmentTest {
     @Test
     fun attachmentsOnCards() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         val board = sync.put("board", JSONObject().put("name", "Testboard").put("order", 1)).id
         val column = sync.put("column", JSONObject().put("board", board).put("name", "Offen").put("order", 1)).id
@@ -66,7 +66,7 @@ class CardAttachmentTest {
 
         // Data: the attachments come back decrypted, and the report names them.
         assertEquals(listOf("skizze.png", "lastenheft.pdf"), cardFiles(sync.get(card)!!.data).map { it.optString("n") })
-        assertTrue(sync.fetchFile(pdfRef, null).readBytes().contentEquals(pdf))
+        assertTrue(sync.fetchFile(pdfRef, null).contentEquals(pdf))
         assertEquals("skizze.png, lastenheft.pdf", Report.build(sync, board).rows.single().files)
         assertEquals("2,3 MB", humanSize(2_400_000))
 

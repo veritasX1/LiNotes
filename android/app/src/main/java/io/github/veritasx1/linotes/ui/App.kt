@@ -1,6 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.i18n.trn
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -13,6 +14,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -35,14 +39,7 @@ fun LiNotesApp(state: AppState) {
     LiNotesTheme {
         val colors = palette
         val revision by state.sync.revision.collectAsState()
-        val signedOut by state.sync.signedOut.collectAsState()
-        LaunchedEffect(signedOut) {
-            if (signedOut && state.signedIn) {
-                state.sync.signOut()
-                state.signedIn = false
-                state.showToast(tr("Bitte melde dich erneut an."))
-            }
-        }
+        LaunchedEffect(revision) { state.lockOutdated() }
         // Unlocked notes lock again after a few minutes without use (like Apple).
         LaunchedEffect(Unit) {
             while (true) { kotlinx.coroutines.delay(30_000); state.checkAutoLock() }
@@ -61,9 +58,13 @@ fun LiNotesApp(state: AppState) {
                 val route = state.route
                 val depth = state.stack.size
                 val onEditor = route is Route.Editor || route is Route.ListDetail || route is Route.Board || route is Route.Settings ||
-                    route is Route.People || route is Route.Verify || route is Route.Share || route is Route.Help || route is Route.Connect
+                    route is Route.People || route is Route.Verify || route is Route.Share || route is Route.Help || route is Route.Licenses || route is Route.Connect
+                val unsaved by state.sync.unsaved.collectAsState()
+                val said = onEditor && unsaved
                 Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f)) {
+                    if (said) SyncBanner(state, onlyUnsaved = true)
+                    // The line above has already left room for the status bar.
+                    Box(Modifier.weight(1f).then(if (said) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
                         AnimatedContent(
                             targetState = Triple(state.tab, depth, route),
                             transitionSpec = {
@@ -76,8 +77,8 @@ fun LiNotesApp(state: AppState) {
                         ) { (_, _, current) ->
                             when (current) {
                                 Route.Folders -> FoldersScreen(state, revision)
-                                is Route.NoteList -> NoteListScreen(state, current.key, revision)
-                                is Route.Editor -> EditorScreen(state, current.noteId, revision)
+                                is Route.NoteList -> NoteListScreen(state, current.key, revision, current.query)
+                                is Route.Editor -> EditorScreen(state, current.noteId, revision, current.heading)
                                 Route.Lists -> ListsScreen(state, revision)
                                 is Route.ListDetail -> ListDetailScreen(state, current.listId, revision)
                                 Route.Boards -> BoardsScreen(state, revision)
@@ -89,11 +90,13 @@ fun LiNotesApp(state: AppState) {
                                 is Route.Verify -> VerifyScreen(state, current.userId)
                                 is Route.Share -> ShareScreen(state, current.objectId, revision)
                                 Route.Help -> HelpScreen(state)
+                                Route.Licenses -> LicensesScreen(state)
                                 Route.Connect -> OnboardingScreen(state, connecting = true)
                             }
                         }
                     }
                     if (!onEditor) {
+                        SyncBanner(state)
                         // Only news from others, like a message badge – gone once the lists were looked at.
                         if (state.tab == 1) LaunchedEffect(revision) { state.sync.listsSeen = io.github.veritasx1.linotes.data.Model.now() + 1 }
                         val openItems = if (state.tab == 1) 0 else state.sync.newListItems()
@@ -113,6 +116,10 @@ fun LiNotesApp(state: AppState) {
                 QuickLookOverlay(state)
             }
             QrScannerOverlay(state)
+            SyncNotices(state)
+            LinkQuestion(state)
+            UndoBar(state)
+            DeletionQuestion(state)
             Toast(state.toast)
         }
     }

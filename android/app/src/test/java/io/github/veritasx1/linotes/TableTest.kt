@@ -18,7 +18,7 @@ class TableTest {
         assertEquals("""{"t":"table","r":[["","",""],["","",""]],"x":" |  | \n |  | "}""", Model.newTable(3, 2).toString())
         assertEquals(listOf(listOf("a", ""), listOf("b", "c")), Model.tableRows(JSONObject("""{"r":[["a"],["b","c"]]}""")))
         assertEquals(listOf(listOf("")), Model.tableRows(JSONObject()))
-        assertEquals("Tag | Wer\nMo | Olaf", Model.tableBlock(listOf(listOf("Tag", "Wer"), listOf("Mo", "Olaf"))).getString("x"))
+        assertEquals("Tag | Wer\nMo | Otto", Model.tableBlock(listOf(listOf("Tag", "Wer"), listOf("Mo", "Otto"))).getString("x"))
         assertFalse(Model.isEmptyBody(org.json.JSONArray().put(JSONObject().put("t", "title").put("x", "")).put(Model.newTable())))
     }
 }

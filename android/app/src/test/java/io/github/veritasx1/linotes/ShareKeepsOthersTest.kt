@@ -42,7 +42,7 @@ class ShareKeepsOthersTest {
     @Test
     fun addingPeopleKeepsOthersCards() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         val people = mapOf(bernd to E2E.Identity.create(), carla to E2E.Identity.create())
         SyncEngine::class.java.getDeclaredField("users").apply { isAccessible = true }
             .set(sync, sync.users + people.map { (uid, identity) -> User(uid, "u$uid", "P$uid", identity.public) })

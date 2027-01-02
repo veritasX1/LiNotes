@@ -30,7 +30,7 @@ class FakeSync:
         return self.items.get(object_id)
 
     def user_name(self, user):
-        return {7: "Claude", 1: "Olaf"}.get(user, "?")
+        return {7: "Carola", 1: "Otto"}.get(user, "?")
 
     def fetch_file(self, reference, share=None):
         return self.files[reference]
@@ -69,7 +69,7 @@ def main():
         assert [e["name"] for e in row["evidence"]] == ["screenshot.png", "protokoll.txt"]
         assert row["evidence"][0]["image"] == str(picture) and row["evidence"][1]["image"] is None
         assert row["evidence"][1]["sha256"] == hashlib.sha256(protocol).hexdigest()
-        assert row["evidence"][1]["by"] == "Claude" and row["evidence"][1]["size"] == f"{len(protocol)} Bytes"
+        assert row["evidence"][1]["by"] == "Carola" and row["evidence"][1]["size"] == f"{len(protocol)} Bytes"
         assert "SHA-256 " + fields["h"] in row["evidence_text"]
         other = next(r for r in data["rows"] if r["id"] == "card2bbb")
         assert other["evidence"] == [] and other["evidence_text"] == ""

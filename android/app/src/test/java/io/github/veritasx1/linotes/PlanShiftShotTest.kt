@@ -31,7 +31,7 @@ class PlanShiftShotTest {
     @Test
     fun shiftedMilestones() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         val start = Plans.monday(LocalDate.now())
         var plan = Plans.template("projektplan").put("name", "Projektplan LiCal")
         plan = Plans.setTaskDay(plan, 3, "from", start.plusDays(28).toString(), sync.userId, 1_791_000_000.0)

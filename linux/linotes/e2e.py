@@ -166,6 +166,8 @@ def safety_number(public_a, public_b):
 # ================================================================
 
 KEYFILE_ITERATIONS = 600_000
+KEYFILE_MOST_ITERATIONS = 5_000_000          # some seconds; more is no key file of ours, and computing it cannot be stopped
+KEYFILE_MOST_BYTES = 64 * 1024
 
 
 def export_keyfile(server, username, account, passphrase):
@@ -180,14 +182,24 @@ def export_keyfile(server, username, account, passphrase):
 
 
 def import_keyfile(data, passphrase):
-    if data.get("format") != "linotes-key":
-        raise CryptoError("not a LiNotes key file")
-    key = PBKDF2HMAC(
-        algorithm=hashes.SHA256(), length=32, salt=unb64(data["salt"]),
-        iterations=int(data.get("iterations", KEYFILE_ITERATIONS)),
-    ).derive(passphrase.encode())
-    content = open_sealed(key, data["box"], "linotes-key")
-    return content["server"], content["username"], Account(unb64(content["secret"]))
+    """Whatever is wrong with the file or the passphrase: CryptoError, and nothing is computed first (card 3be0aa6a)."""
+    def need(holds):
+        if not holds:
+            raise CryptoError("not a LiNotes key file")
+
+    need(isinstance(data, dict) and data.get("format") == "linotes-key")
+    rounds, box = data.get("iterations", KEYFILE_ITERATIONS), data.get("box")
+    need(type(rounds) is int and 1 <= rounds <= KEYFILE_MOST_ITERATIONS)
+    need(isinstance(box, dict) and all(isinstance(text, str) for text in (data.get("salt"), box.get("n"), box.get("c"))))
+    try:
+        key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=unb64(data["salt"]), iterations=rounds).derive(passphrase.encode())
+        content = open_sealed(key, box, "linotes-key")
+        need(isinstance(content, dict) and all(isinstance(content.get(name), str) for name in ("server", "username", "secret")))
+        secret = unb64(content["secret"])
+    except (ValueError, RecursionError) as error:
+        raise CryptoError("not a LiNotes key file") from error
+    need(len(secret) == 32 and content["username"].strip() and content["server"].lower().startswith(("http://", "https://")))
+    return content["server"], content["username"], Account(secret)
 
 
 # ================================================================

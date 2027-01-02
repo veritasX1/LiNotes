@@ -121,6 +121,33 @@ class ObjectTapTest {
         assertEquals(blocks.map { it.toString() }, editor.toBlocks().map { it.toString() })
     }
 
+    /** Card f1e63c1c: a sound attached as a file had no length in its block and showed 0:00. */
+    @Test
+    fun theLengthOfAnAttachedSound() {
+        val editor = RichEditor(ApplicationProvider.getApplicationContext(), EditorColors(0xFF000000.toInt(), 0xFF8E8E93.toInt(), 0xFF999999.toInt(), 0xFFE6A200.toInt(), 0xFFFFE680.toInt())) { _, done -> done(null) }
+        val old = JSONObject().put("t", "file").put("f", "srv1:alt").put("n", "Ton.ogg").put("m", "audio/ogg").put("b", 5)
+        editor.load(listOf(JSONObject().put("t", "title").put("x", "Töne"), old))
+        assertEquals("unknown: nothing instead of 0:00", "", editor.audioTime(old))
+        val before = editor.toBlocks().map { it.toString() }
+        editor.showLength("srv1:alt", 10.1); org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals("0:10", editor.audioTime(old)); assertEquals("the note stays as it is", before, editor.toBlocks().map { it.toString() })
+        editor.showAudio("srv1:alt", RichEditor.AudioView(true, 4000, 10_100)); assertEquals("0:06", editor.audioTime(old))
+        editor.showAudio("srv1:alt", null); assertEquals("0:10", editor.audioTime(old))
+        assertEquals("0:18", editor.audioTime(JSONObject(old.toString()).put("d", 18.2)))
+        org.junit.Assert.assertNull("unreadable", io.github.veritasx1.linotes.ui.AudioNotes.length(ByteArray(5)))
+    }
+
+    /** Card 4be97e39: at the end the card went on showing the pause sign. */
+    @Test
+    fun theEndOfASound() {
+        val source = org.robolectric.shadows.util.DataSource.toDataSource(io.github.veritasx1.linotes.data.SoundOf(ByteArray(5)))
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(1000, 0) }
+        val player = io.github.veritasx1.linotes.ui.AudioPlayer()
+        player.play("srv1:ton", ByteArray(5)); assertEquals("srv1:ton", player.playing)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals("$source", null, player.playing); assertEquals(0L, player.position)
+    }
+
     @Test
     fun picture() {
         org.junit.Assume.assumeTrue("nur mit -Pshots", System.getProperty("linotes.shots") != null)

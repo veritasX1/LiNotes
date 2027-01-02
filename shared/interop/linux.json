@@ -1,0 +1,38 @@
+{
+ "secret": "7A9SMajSvHXsUn9od2S6AKhwVuuaJE9SiUpLDrS4SNE=",
+ "auth": "dQTDqWE9Syras1ZeES4xp/P5e6yiUAC3n2MYSYiBF68=",
+ "identity": {
+  "pub": "BHVrzd9/b1ejhQg1mdu7PfEBnWOuzjUIaYboPNYZYqQex24Kl4tVa/UEsFFldKF830NwCX9zYrefsL9M42kQ75E=",
+  "priv": {
+   "n": "E1yTE5fBNE9aX6xA",
+   "c": "rCjkWVcEZibWsCBP+A9HP1zUz14slQUQ+AMIE8tIYgRIG2m2SDHMLLkGfU6UOKwxyjhB42ZxFVlcDbYdH50="
+  }
+ },
+ "share_key": "H53iHuJH+/cpt0dg6sT7rhWLe/PXdUirWqx5TuHbSdg=",
+ "wrapped": {
+  "e": "BOa5ZAbDypFBeQNnncHkFv5EvE5LXDnIJ8BBj4xlm0/AXaoDYhnAzhqawxy/xjPHgW6Eby6luTg4eo7Y8CSaLew=",
+  "n": "zkqxQKbgtV12ANG9",
+  "c": "14OfUpKUOkO+296BCSGzQ05N8xOmpqRDctSNAYW4UwWNP3XFC1QOuIAw/ruuUKzq"
+ },
+ "sealed": {
+  "n": "G7URNIxTHvFBwsI7",
+  "c": "8QLE0RuxQt7eUAofSiBdVI2OWJ1PEXliEYJk5NLTK06+kaODv8UOSs93"
+ },
+ "blob": "6jJeMP/iVe3/ZNyOwwKNn4DGgw2is2YKGsu1RNcgyu06g5H1Ug==",
+ "keyfile": {
+  "format": "linotes-key",
+  "version": 1,
+  "username": "erika",
+  "kdf": "pbkdf2-sha256",
+  "iterations": 600000,
+  "salt": "hq0Z4r85RMu6ZlQHJ61MuQ==",
+  "box": {
+   "n": "F91NRy6cycNu8MZY",
+   "c": "fHGcudz+U2yXGiNujbSPfCGTCWSVXy2yaeqlm94IS+r3BGeyn5d5pDnpJy0hnCHRe5TCXgK8Rwm3fpvopCn4tSAd3zOaVzjM9I1Cu77GjPYrBz1QuGOaGEEYbRQZH6TeWNI3ASzVdAigT1T+Y06v2MjXOuI632MJrw=="
+  }
+ },
+ "safety_other": "BISb8gaaUeGToAvOhbmmkukUm8WpMC3AA9BqtgrgOzHyXGUuAA2WbZmR2KuB0rfhwayRl+ty98wsPshIQN/O8Ak=",
+ "safety": "29025 68651 13033 69740",
+ "fingerprint": "de74f3d55bf19ca67a8f83c869770ef0dc93aef25706f25188c880187515eee9",
+ "spake_w": "0xec6c2e651e4f4ce720fcbf06c4fe5db6915ad417e2c48141b1002f2dabf7eff3"
+}

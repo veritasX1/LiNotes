@@ -20,19 +20,28 @@
 <script src="/leiste.js" defer></script>
 </head>
 <body>
+<style>.sprung{position:fixed;left:12px;top:-80px;z-index:1000;padding:12px 18px;border-radius:12px;background:#1f62d0;color:#fff;font-weight:600}.sprung:focus{top:8px}</style><a class="sprung" href="#inhalt">Aller au contenu</a>
 
 <div class="apps">
   <nav class="wrap" aria-label="Projekte">
-    <a class="apps-start" href="https://lisoftware.de/">LiSoftware</a>
-    <a href="https://lisoftware.de/linotes/" aria-current="page">LiNotes</a>
+    <a class="apps-start" href="https://lisoftware.de/fr/">LiSoftware</a>
+    <a class="apps-ueber" href="https://lisoftware.de/ueber/fr/">À propos</a>
+    <a href="https://lisoftware.de/linotes/fr/" aria-current="page">LiNotes</a>
     <a href="https://lisoftware.de/lichat/">LiChat</a>
-    <a href="https://lisoftware.de/prevux/">Prevux</a>
-    <a href="https://lisoftware.de/liboard/">LiBoard</a>
-    <a href="https://lisoftware.de/licida/">LiCida</a>
-    <a href="https://lisoftware.de/lical/">LiCal</a>
-    <a href="https://lisoftware.de/lidio/">LiDio</a>
-  <!--lang--><span class="lang-switch"><a href="../server.html" hreflang="de" lang="de">DE</a><a href="../en/server.html" hreflang="en" lang="en">EN</a><a href="server.html" hreflang="fr" lang="fr" aria-current="true">FR</a></span><!--/lang-->
+    <a href="https://lisoftware.de/prevux/fr/">Prevux</a>
+    <a href="https://lisoftware.de/liboard/fr/">LiBoard</a>
+    <a href="https://lisoftware.de/licida/fr/">LiCida</a>
+    <a href="https://lisoftware.de/lical/fr/">LiCal</a>
+    <a href="https://lisoftware.de/lidio/fr/">LiDio</a>
+    <a href="https://lisoftware.de/limby/fr/">LiMby</a>
+    <a href="https://lisoftware.de/limail/fr/">LiMail</a>
+    <a href="https://lisoftware.de/limap/fr/">LiMap</a>
+    <a href="https://lisoftware.de/licam/fr/">LiCam</a>
+    <a href="https://lisoftware.de/liburn/fr/">LiBurn</a>
+    <a href="https://lisoftware.de/lilaunch/fr/">LiLaunch</a>
+    <a href="https://lisoftware.de/liflow/fr/">LiFlow</a>
   </nav>
+  <!--lang--><span class="lang-switch"><a href="../server.html" hreflang="de" lang="de">DE</a><a href="../en/server.html" hreflang="en" lang="en">EN</a><a href="server.html" hreflang="fr" lang="fr" aria-current="true">FR</a></span><!--/lang-->
 </div>
 
 <header class="nav">
@@ -49,7 +58,7 @@
   </div>
 </header>
 
-<main>
+<main id="inhalt">
 <section class="hero" style="padding-bottom: 20px">
   <div class="narrow">
     <span class="badge reveal">Raspberry Pi · Debian · Ubuntu</span>
@@ -64,12 +73,13 @@
     <a href="#ueberblick">Comment ça marche</a>
     <a href="#brauchst">Ce qu’il vous faut</a>
     <a href="#domain">1 · Adresse sur Internet</a>
-    <a href="#ports">2 · Ouvrir le routeur</a>
+    <a href="#ports">2 · Ouvrir les ports du routeur</a>
     <a href="#installieren">3 · Installer</a>
     <a href="#verbinden">4 · Connecter l’app</a>
     <a href="#einladen">5 · Inviter la famille</a>
     <h4>Exploitation</h4>
     <a href="#sicherung">Sauvegarde</a>
+    <a href="#einspielen">Restaurer une sauvegarde</a>
     <a href="#update">Mise à jour</a>
     <a href="#probleme">En cas de problème</a>
     <a href="#manuell">Sans la commande unique</a>
@@ -116,7 +126,7 @@
     </section>
 
     <section id="ports">
-      <h2>2 · Ouvrir le routeur</h2>
+      <h2>2 · Ouvrir les ports du routeur</h2>
       <p>Pour que le certificat HTTPS et les apps fonctionnent, votre routeur redirige deux ports vers le serveur. Exemple : une FRITZ!Box avec interface en allemand :</p>
       <ol class="steps-list">
         <li><b>Ouvrir les partages</b>Internet → Freigaben → Portfreigaben (partages de ports) → « Gerät für Freigaben hinzufügen » (ajouter un appareil) et sélectionner le Raspberry Pi.</li>
@@ -136,7 +146,7 @@
       <p>Le script télécharge le serveur, vérifie la somme de contrôle et installe tout. Au bout de quelques minutes, vous voyez :</p>
       <div class="terminal">
         <div class="bar"><i></i><i></i><i></i><span>pi@raspberrypi : ~</span></div>
-        <pre>LiNotes-Server 2.1.0 wird geladen …
+        <pre>LiNotes-Server 2.7.0 wird geladen …
 
 <span class="b">1/6 Pakete</span>
 <span class="b">2/6 Benutzer und Verzeichnisse</span>
@@ -152,7 +162,7 @@ Fertig!
   Serveradresse für die Apps:  <span class="p">exampleserver.lisoftware.de</span>
   Erster Einladungscode:       <span class="p">7F3A-C21E-94B0</span>
 
-In der App die Serveradresse eingeben, „Neues Konto erstellen“ wählen und den
+In der App die Serveradresse eingeben, „Neuen Account erstellen“ wählen und den
 Code eingeben. Weitere Einladungen gibt es danach direkt in der App.</pre>
       </div>
       <p>Sont maintenant en place : le service LiNotes (démarrage automatique), nginx avec certificat HTTPS de Let's Encrypt, une sauvegarde nocturne à 3 h 40 et votre premier code d’invitation. Le code ci-dessus n’est qu’un exemple.</p>
@@ -176,42 +186,98 @@ Code eingeben. Weitere Einladungen gibt es danach direkt in der App.</pre>
     <section id="einladen">
       <h2>5 · Inviter la famille</h2>
       <p>Dans l’app sous <b>Réglages → Personnes et invitations</b> (Ubuntu : menu du compte → « Créer un code d’invitation… ») vous obtenez un nouveau code. Transmettez-le. La personne installe LiNotes, saisit l’adresse du serveur et crée son compte avec le code.</p>
-      <p>Avant de partager quoi que ce soit, vous vous vérifiez une fois mutuellement par code ou code QR. Ensuite, personne ne peut glisser une fausse clé.</p>
+      <p>Avant de partager quoi que ce soit, vérifiez-vous mutuellement une fois par code ou code QR. Ensuite, personne ne peut glisser une fausse clé.</p>
       <p>Cela fonctionne aussi sur le serveur :</p>
       <div class="terminal" data-copy="sudo -u linotes env LINOTES_DATA=/var/lib/linotes /opt/linotes/venv/bin/python -m linotes_server.admin invite">
         <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
         <pre><span class="p">$</span> sudo -u linotes env LINOTES_DATA=/var/lib/linotes \
     /opt/linotes/venv/bin/python -m linotes_server.admin invite</pre>
       </div>
+      <p>Si vous avez votre propre dossier de données, indiquez ici son chemin.</p>
     </section>
 
     <section id="sicherung">
       <h2>Sauvegarde</h2>
       <p>Chaque nuit à 3 h 40, le serveur crée une copie cohérente de la base de données et de tous les fichiers dans <code class="inline">/var/lib/linotes-backup</code> (ou à côté de votre dossier de données). Les copies de la base sont conservées 14 jours.</p>
-      <div class="note">Conseil : la sauvegarde est le plus sûre sur un second disque. Elle est elle aussi chiffrée et illisible sans les clés de vos appareils.</div>
+      <div class="note">Conseil : la sauvegarde est plus sûre sur un second disque. Elle est elle aussi chiffrée et illisible sans les clés de vos appareils.</div>
+      <h3 id="einspielen">Restaurer une sauvegarde</h3>
+      <p><b>Mettez d’abord tous les appareils à jour vers LiNotes 2.7.</b> Sinon, les anciennes apps peuvent supprimer les notes de l’appareil.</p>
+      <p>Quelqu’un a-t-il créé son compte après la sauvegarde ? Demandez-nous avant de commencer. Le serveur ne reconnaîtra plus cette personne. Elle ne doit pas se déconnecter, sinon elle perdra ses notes.</p>
+      <p>Si vos données se trouvent dans un dossier à vous, remplacez partout <code class="inline">/var/lib/linotes</code> par votre chemin dans les commandes.</p>
+      <p><b>1.</b> Regardez quelles sauvegardes existent. Leur nom contient la date :</p>
+      <div class="terminal" data-copy="sudo ls /var/lib/linotes-backup">
+        <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+        <pre><span class="p">$</span> sudo ls /var/lib/linotes-backup</pre>
+      </div>
+      <p><b>2.</b> Arrêtez le serveur et gardez une copie de l’état actuel :</p>
+      <div class="terminal" data-copy="sudo systemctl stop linotes
+sudo cp -a /var/lib/linotes /var/lib/linotes-vorher">
+        <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+        <pre><span class="p">$</span> sudo systemctl stop linotes
+<span class="p">$</span> sudo cp -a /var/lib/linotes /var/lib/linotes-vorher</pre>
+      </div>
+      <p><b>3.</b> Restaurez la sauvegarde et redémarrez le serveur. Dans la deuxième commande, indiquez le nom de votre sauvegarde :</p>
+      <div class="terminal" data-copy="sudo rm -f /var/lib/linotes/linotes.db-wal /var/lib/linotes/linotes.db-shm
+sudo install -o linotes -g linotes -m 600 /var/lib/linotes-backup/linotes-2027-01-02.db /var/lib/linotes/linotes.db
+sudo rsync -a /var/lib/linotes-backup/files/ /var/lib/linotes/files/
+sudo systemctl start linotes">
+        <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+        <pre><span class="p">$</span> sudo rm -f /var/lib/linotes/linotes.db-wal /var/lib/linotes/linotes.db-shm
+<span class="p">$</span> sudo install -o linotes -g linotes -m 600 /var/lib/linotes-backup/linotes-2027-01-02.db /var/lib/linotes/linotes.db
+<span class="p">$</span> sudo rsync -a /var/lib/linotes-backup/files/ /var/lib/linotes/files/
+<span class="p">$</span> sudo systemctl start linotes</pre>
+      </div>
+      <p>Ouvrez ensuite LiNotes sur tous les appareils. Les apps renvoient tout ce qui est plus récent que la sauvegarde. Attendez que tous les appareils se soient connectés. Si des éléments supprimés sont encore là, supprimez-les de nouveau. Vérifiez aussi vos partages : un partage arrêté peut être rétabli. Arrêtez-le alors de nouveau.</p>
+      <p>Ne supprimez <code class="inline">/var/lib/linotes-vorher</code> que lorsque tout le monde a tout retrouvé.</p>
     </section>
 
     <section id="update">
       <h2>Mise à jour</h2>
-      <p>Exécutez simplement la même commande une nouvelle fois. Le script peut tourner plusieurs fois : il installe la nouvelle version, conserve vos données et redémarre le service. Les apps ne remarquent qu’une courte pause.</p>
+      <p>Saisissez de nouveau la même commande, avec votre domaine :</p>
       <div class="terminal" data-copy="curl -fsSL https://lisoftware.de/linotes/install-server.sh | sudo bash -s exampleserver.lisoftware.de">
         <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
         <pre><span class="p">$</span> curl -fsSL https://lisoftware.de/linotes/install-server.sh | sudo bash -s exampleserver.lisoftware.de</pre>
       </div>
+      <p>Le script crée d’abord une sauvegarde, puis installe la nouvelle version. Votre dossier de données et HTTPS restent tels quels. Les apps ne remarquent qu’une courte pause. Si tout s’est bien passé, la dernière ligne s’affiche en allemand : « Fertig! Der Server ist auf dem neuen Stand. » (Terminé ! Le serveur est à jour.)</p>
+      <p>La sauvegarde reste deux semaines dans <code class="inline">/var/lib/linotes-backup</code> ou à côté de votre propre dossier de données. Son nom commence par <code class="inline">linotes-vor-update</code>.</p>
+    
+      <h3>Le script s’arrête (« Angehalten »), ou les apps ne joignent plus le serveur depuis une mise à jour</h3>
+      <p>Aviez-vous choisi votre propre dossier de données lors de l’installation, par exemple sur un disque USB ? Les anciens scripts l’oubliaient pendant la mise à jour et continuaient avec un dossier vide. Vos notes sont toujours dans l’ancien dossier.</p>
+      <p><b>Ne rétablissez pas HTTPS à la main.</b> Sinon, des notes peuvent être perdues sur les appareils. Procédez donc dans cet ordre :</p>
+      <p><b>1.</b> Arrêtez le serveur :</p>
+      <div class="terminal" data-copy="sudo systemctl stop linotes">
+        <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+        <pre><span class="p">$</span> sudo systemctl stop linotes</pre>
+      </div>
+      <p><b>2.</b> Branchez votre disque et cherchez le dossier :</p>
+      <div class="terminal" data-copy="sudo find / -name linotes.db 2&gt;/dev/null">
+        <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+        <pre><span class="p">$</span> sudo find / -name linotes.db 2&gt;/dev/null</pre>
+      </div>
+      <p>Vous ne trouvez que <code class="inline">/var/lib/linotes/linotes.db</code> et n’avez jamais eu de dossier à vous ? La commande tout en haut suffit alors. S’il y en a plusieurs, <code class="inline">/var/lib/linotes</code> est en général le dossier vide. Dans le doute, laissez le serveur arrêté et demandez-nous.</p>
+      <p><b>3.</b> Saisissez la commande avec votre dossier à la fin, sans <code class="inline">/linotes.db</code> :</p>
+      <div class="terminal" data-copy="curl -fsSL https://lisoftware.de/linotes/install-server.sh | sudo bash -s exampleserver.lisoftware.de /media/usb/linotes">
+        <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+        <pre><span class="p">$</span> curl -fsSL https://lisoftware.de/linotes/install-server.sh | sudo bash -s exampleserver.lisoftware.de <span class="b">/media/usb/linotes</span></pre>
+      </div>
+      <p>Le script enregistre le dossier, démarre le serveur, puis rétablit HTTPS. Les apps se synchronisent ensuite toutes seules.</p>
+      <p>Un appareil s’est déjà déconnecté ? Attendez que le serveur fonctionne avec le bon dossier. Connectez-le ensuite à l’aide d’un autre appareil encore connecté, ou avec votre fichier de clé.</p>
+      <p>Personne n’a jamais eu de compte sur ce serveur ? Ajoutez alors le mot <code class="inline">neu</code> (nouveau) à la fin de la commande.</p>
     </section>
 
     <section id="probleme">
       <h2>En cas de problème</h2>
-      <h3>« HTTPS konnte nicht eingerichtet werden » (HTTPS n’a pas pu être configuré)</h3>
-      <p>Le domaine pointe-t-il vraiment vers votre connexion (étape 1), et les ports 80 et 443 sont-ils ouverts (étape 2) ? Exécutez ensuite simplement <code class="inline">sudo certbot --nginx -d votre-domaine</code>.</p>
+      <h3>« HTTPS ist noch nicht eingerichtet » (HTTPS n’est pas encore configuré)</h3>
+      <p>Le domaine pointe-t-il vraiment vers votre connexion (étape 1), et les ports 80 et 443 sont-ils ouverts (étape 2) ? Saisissez alors de nouveau la commande de l’étape 3. Si vous aviez choisi votre propre dossier de données, ajoutez-le encore une fois.</p>
       <h3>L’app ne trouve pas le serveur</h3>
-      <p>Ouvrez <code class="inline">https://deine-domain/api/health</code> dans le navigateur. S’il affiche <code class="inline">"ok" : true</code>, tout fonctionne. Saisissez alors l’adresse dans l’app sans <code class="inline">https://</code> et sans barre oblique.</p>
+      <p>Ouvrez <code class="inline">https://votre-domaine/api/health</code> dans le navigateur. S’il affiche <code class="inline">"ok" : true</code>, tout fonctionne. Saisissez alors l’adresse dans l’app sans <code class="inline">https://</code> et sans barre oblique.</p>
       <h3>Le service ne démarre pas</h3>
       <div class="terminal" data-copy="sudo systemctl status linotes; sudo journalctl -u linotes -n 50">
         <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
         <pre><span class="p">$</span> sudo systemctl status linotes
 <span class="p">$</span> sudo journalctl -u linotes -n 50</pre>
       </div>
+      <p>Vous lisez « linotes.db fehlt » (manquant) ? Le serveur ne trouve pas vos données. Branchez le disque. Le serveur réessaie tout seul toutes les quelques secondes.</p>
       <h3>Ça marche à la maison, pas en déplacement</h3>
       <p>Il manque alors généralement le partage de ports ou l’adresse DynDNS n’est pas à jour. Depuis le téléphone en données mobiles (Wi-Fi coupé), testez l’adresse <code class="inline">https://votre-domaine/api/health</code>.</p>
     </section>
@@ -219,15 +285,15 @@ Code eingeben. Weitere Einladungen gibt es danach direkt in der App.</pre>
     <section id="manuell">
       <h2>Sans la commande unique</h2>
       <p>Vous préférez faire chaque étape vous-même ? Téléchargez le paquet, vérifiez-le et lancez l’installateur à la main :</p>
-      <div class="terminal" data-copy="wget https://lisoftware.de/linotes/download/linotes-server-2.1.0.tar.gz https://lisoftware.de/linotes/download/SHA256SUMS
+      <div class="terminal" data-copy="wget https://lisoftware.de/linotes/download/linotes-server-2.7.0.tar.gz https://lisoftware.de/linotes/download/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
-tar xzf linotes-server-2.1.0.tar.gz
+tar xzf linotes-server-2.7.0.tar.gz
 sudo linotes-server/install.sh exampleserver.lisoftware.de">
         <div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
-        <pre><span class="p">$</span> wget https://lisoftware.de/linotes/download/linotes-server-2.1.0.tar.gz \
+        <pre><span class="p">$</span> wget https://lisoftware.de/linotes/download/linotes-server-2.7.0.tar.gz \
        https://lisoftware.de/linotes/download/SHA256SUMS
 <span class="p">$</span> sha256sum --ignore-missing -c SHA256SUMS
-<span class="p">$</span> tar xzf linotes-server-2.1.0.tar.gz
+<span class="p">$</span> tar xzf linotes-server-2.7.0.tar.gz
 <span class="p">$</span> sudo linotes-server/install.sh exampleserver.lisoftware.de</pre>
       </div>
       <p>Le code source de l’installateur est dans le paquet (<code class="inline">install.sh</code>). Vous pouvez lire avant exactement ce qu’il fait.</p>
@@ -248,6 +314,7 @@ sudo linotes-server/install.sh exampleserver.lisoftware.de">
     <div><h4>Remarque</h4><p>LiNotes est un projet indépendant, sans lien avec Apple Inc.</p></div>
   </div>
 <!--lang--><div class="wrap lang-foot"><a href="../server.html" hreflang="de" lang="de">DE</a><a href="../en/server.html" hreflang="en" lang="en">EN</a><a href="server.html" hreflang="fr" lang="fr" aria-current="true">FR</a></div><!--/lang-->
+<!--impressum--><div class="wrap" style="text-align:center;padding-top:18px;font-size:14px"><a href="https://lisoftware.de/ueber/fr/" style="display:inline-block;padding:8px 10px">À propos de LiSoftware</a><a href="https://lisoftware.de/projektplan/linotes/fr/" style="display:inline-block;padding:8px 10px">Plan de projet</a><a href="https://lisoftware.de/impressum/fr/" style="display:inline-block;padding:8px 10px">Mentions légales</a></div><!--/impressum-->
 </footer>
 <script src="../site.js"></script>
 </body>

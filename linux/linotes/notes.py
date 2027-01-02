@@ -14,7 +14,7 @@ from . import model
 from . import smoothscroll
 from .editor import NoteEditor
 from .icons import Icon, drag_source
-from .i18n import _
+from .i18n import _, ngettext
 
 
 class NoteRow(Gtk.ListBoxRow):
@@ -33,7 +33,7 @@ class NoteRow(Gtk.ListBoxRow):
         if unread:
             # Changed by someone else since I looked (like Apple's blue dot).
             dot = Gtk.Box(css_classes=["unread-dot"], valign=Gtk.Align.CENTER)
-            dot.set_tooltip_text(_("Neu geändert"))
+            dot.set_tooltip_text(_("Kürzlich geändert"))
             title_row.append(dot)
         if data.get("enc"):
             title_row.append(Icon("lock", 13))
@@ -42,7 +42,7 @@ class NoteRow(Gtk.ListBoxRow):
         title_row.append(title)
         if note.get("share"):
             shared = Icon("person", 13)
-            shared.set_tooltip_text(_("Geteilt"))
+            shared.set_tooltip_text(ngettext("Geteilt", "Geteilt", 1))
             title_row.append(shared)
         text.append(title_row)
 
@@ -53,7 +53,7 @@ class NoteRow(Gtk.ListBoxRow):
                          + model.short_date(stamp or model.modified(note)), xalign=0)
         date.add_css_class("note-row-date")
         meta.append(date)
-        preview_text = model.note_preview(note) or (_("Gesperrt") if data.get("enc") else _("Kein weiterer Text"))
+        preview_text = model.note_preview(note) or (ngettext("Gesperrt", "Gesperrt", 1) if data.get("enc") else _("Kein weiterer Text"))
         preview = Gtk.Label(label=preview_text, xalign=0, ellipsize=3, hexpand=True)
         preview.add_css_class("note-row-preview")
         meta.append(preview)
@@ -137,6 +137,9 @@ class NoteList(Gtk.Box):
         self.search.set_margin_top(8)
         self.search.set_margin_bottom(4)
         self.append(self.search)
+        # Only while something is searched for (8e7f3e21).
+        self.mark_search = Gtk.Button(css_classes=["flat"], halign=Gtk.Align.START, margin_start=6, visible=False)
+        self.append(self.mark_search)
 
         self.heading = Gtk.Label(xalign=0)
         self.heading.add_css_class("title-2")
@@ -235,7 +238,7 @@ class NoteList(Gtk.Box):
         self.updating = True
         self.heading.set_label(title)
         count = len(notes)
-        self.count.set_label(_("1 Notiz") if count == 1 else _("{count} Notizen", count=count))
+        self.count.set_label(ngettext("{n} Notiz", "{n} Notizen", count))
         ordered = list(model.sort_notes(notes, self.sync.settings().get("note_sort", "modified")))
         if self.update_rows(ordered, selected_id):
             self.stack.set_visible_child_name(self.mode)
@@ -402,15 +405,17 @@ class NotePane(Gtk.Stack):
         self.date.set_margin_top(14)
         self.date.set_margin_bottom(6)
         column.append(self.date)
-        # "Claude hat geändert · heute 05:45 – Änderungen sind markiert" (changes by others).
+        # "Erika hat geändert · heute 05:45 – Änderungen sind markiert" (changes by others).
         self.activity = Gtk.Label(xalign=0, wrap=True, css_classes=["activity-note"], visible=False)
         self.activity.set_margin_start(36)
         self.activity.set_margin_end(36)
         self.activity.set_margin_bottom(6)
         column.append(self.activity)
         column.append(self.editor)
-        from .editor import FootnoteList
+        from .editor import FootnoteList, LinkedFrom
         column.append(FootnoteList(self.editor))
+        self.linked_from = LinkedFrom(sync, self.editor)
+        column.append(self.linked_from)
         clamp = Adw.Clamp(maximum_size=820, tightening_threshold=600, child=column)
         scroller = Gtk.ScrolledWindow(vexpand=True, child=clamp)
         smoothscroll.enable(scroller)
@@ -436,6 +441,7 @@ class NotePane(Gtk.Stack):
         self.banner.set_revealed(bool(note["data"].get("trashed")))
         self.activity.set_visible(False)
         self.update_date(note)
+        self.linked_from.show_for(note["id"])
         self.set_visible_child_name("editor")
 
     def show_changes(self, lines, who, when):

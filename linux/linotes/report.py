@@ -12,8 +12,9 @@ gi.require_version("PangoCairo", "1.0")
 
 from gi.repository import GLib, Pango, PangoCairo
 
-from . import model
-from .i18n import _, ngettext
+from . import hints, model
+from . import dates
+from .i18n import _, file_size, ngettext
 
 A4 = (595.0, 842.0)  # points
 MARGIN = 48.0
@@ -25,24 +26,17 @@ LIST_MARKS = {"bullet": "•", "dash": "–", "number": "", "check": "○"}
 
 
 def stamp(timestamp):
-    return datetime.datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M") if timestamp else ""
+    return dates.stamp(timestamp) if timestamp else ""
 
 
 def german_date(iso):
     try:
-        return datetime.date.fromisoformat(iso).strftime("%d.%m.%Y")
+        return dates.full(datetime.date.fromisoformat(iso))
     except (TypeError, ValueError):
         return ""
 
 
 # --- data -------------------------------------------------------------
-
-def human_size(size):
-    for unit in (_("Bytes"), "KB", "MB"):
-        if size < 1024 or unit == "MB":
-            return f"{size:.0f} {unit}" if unit != "MB" else f"{size:.1f} MB".replace(".", ",")
-        size /= 1024
-
 
 def evidence_row(sync, item, share):
     """One verification record; pictures are fetched (decrypted) so the PDF can embed them."""
@@ -54,7 +48,7 @@ def evidence_row(sync, item, share):
             print("LiNotes: Nachweis-Bild nicht geladen:", error)
     return {
         "name": item.get("n") or _("Datei"),
-        "size": human_size(item.get("b") or 0),
+        "size": file_size(item.get("b") or 0),
         "sha256": item.get("h") or "",
         "added": stamp(item.get("at")),
         "by": sync.user_name(item["by"]) if item.get("by") is not None else "",
@@ -102,7 +96,7 @@ def build(sync, board_id):
     return {
         "title": board["data"].get("name", "Board") if board else _("Board"),
         "dev": bool(board and board["data"].get("dev")),
-        "generated": datetime.datetime.now().strftime("%d.%m.%Y %H:%M"),
+        "generated": dates.stamp(datetime.datetime.now()),
         "columns": [(column["data"].get("name", ""), [r for r, c in zip(rows, cards) if c["data"].get("column") == column["id"]])
                     for column in columns],
         "rows": rows,
@@ -236,7 +230,7 @@ def write_pdf(report, path):
     pdf.text(title, size=20, bold=True, space=2)
     rows = report["rows"]
     counts = " · ".join(f"{name}: {len(items)}" for name, items in report["columns"])
-    pdf.text(_("Stand {value} · {count} Karten · {counts}", value=report['generated'], count=len(rows), counts=counts), size=9, color=GREY, space=12)
+    pdf.text(ngettext("Stand {generated} · {n} Karte · {counts}", "Stand {generated} · {n} Karten · {counts}", len(rows), generated=report['generated'], counts=counts), size=9, color=GREY, space=12)
     pdf.rule()
 
     if report["dev"]:
@@ -399,8 +393,9 @@ def write_note_pdf(blocks, path, header, image_path=None):
     from gi.repository import Gdk, GdkPixbuf
     pdf = Pdf(path, header)
     numbers = {}
-    for block in blocks:
-        kind = block.get("t", "body")
+    kinds = [block.get("t", "body") for block in blocks]
+    for place, block in enumerate(blocks):
+        kind = kinds[place]
         level = int(block.get("l", 0))
         if kind == "image":
             if not image_path or not block.get("f"):
@@ -435,7 +430,7 @@ def write_note_pdf(blocks, path, header, image_path=None):
             continue
         if kind == "link":
             # A link preview: its title and the address (the address stays readable on paper).
-            layout = pdf.layout(f"🔗 {block.get('n') or block.get('dm') or ''} – {block.get('u') or block.get('x') or ''}", 10.5, color=GREY)
+            layout = pdf.layout("🔗 " + " – ".join(filter(None, (block.get("n"), block.get("u") or block.get("x")))), 10.5, color=GREY)
             pdf.need(layout[0].get_pixel_extents()[1].height)
             pdf.draw(layout, MARGIN, pdf.y)
             pdf.y += layout[0].get_pixel_extents()[1].height + 6
@@ -487,6 +482,28 @@ def write_note_pdf(blocks, path, header, image_path=None):
             numbers = {key: value for key, value in numbers.items() if key <= level}
         elif kind not in LIST_MARKS:
             numbers = {}
+        if kind in hints.KINDS:
+            # The box: one band per paragraph, they join up; the sign beside the first line.
+            begins, ends = hints.begins(kinds, place), hints.end(kinds, place) == place
+            size, _bold, _italic, space = NOTE_STYLES["body"]
+            layout, color = pdf.layout("", size, width=pdf.width - 2 * MARGIN - 24)
+            layout.set_markup(block_markup(block) or " ", -1)
+            if block.get("a") in ("center", "right"):
+                layout.set_alignment(Pango.Alignment.CENTER if block["a"] == "center" else Pango.Alignment.RIGHT)
+            height = layout.get_pixel_extents()[1].height
+            pdf.need(height + 12)
+            if begins:
+                pdf.y += 5
+            top, bottom = pdf.y - (5 if begins else 0), pdf.y + height + (5 if ends else space)
+            *tint, share = hints.ground(kind)
+            pdf.cr.set_source_rgb(*(share * c + 1 - share for c in tint))          # opaque: the bands overlap a little, no seam between them
+            hints.box(pdf.cr, MARGIN - 6, top, pdf.width - 2 * MARGIN + 12, bottom - top + (0 if ends else 1), begins, ends, 6)
+            pdf.cr.fill()
+            if begins:
+                hints.draw(pdf.cr, kind, MARGIN + 7, pdf.y + 7, 6)
+            pdf.draw((layout, color), MARGIN + 24, pdf.y)
+            pdf.y += height + (11 if ends else space)
+            continue
         size, bold, italic, space = NOTE_STYLES.get(kind if kind in NOTE_STYLES else "body")
         indent = 18 * level + (18 if kind in LIST_MARKS else 0) + (14 if kind == "quote" else 0)
         layout, color = pdf.layout("", size, bold, pdf.width - 2 * MARGIN - indent,
@@ -549,7 +566,7 @@ def write_plan_pdf(plan, path, user_name=None):
     import datetime
     from . import plans
     name = plan.get("name") or _("Plan")
-    pdf = Pdf(path, _("{name} · Stand {date}", name=name, date=datetime.date.today().strftime('%d.%m.%Y')), landscape=True)
+    pdf = Pdf(path, _("{name} · Stand {date}", name=name, date=dates.full(datetime.date.today())), landscape=True)
     title = pdf.layout(name, 18, bold=True)
     pdf.draw(title, MARGIN, pdf.y)
     pdf.y += pdf.height(title) + 12
@@ -613,13 +630,13 @@ def write_plan_pdf(plan, path, user_name=None):
             pdf.text(_("Terminverschiebungen"), 12, bold=True, space=6)
 
             def when(at):
-                return datetime.datetime.fromtimestamp(at).strftime("%d.%m.%Y %H:%M") if at else "–"
+                return dates.stamp(at) if at else "–"
 
             def date(text):
                 value = plans.day(text)
-                return value.strftime("%d.%m.%Y") if value else "–"
+                return dates.full(value) if value else "–"
 
-            pdf.table([_("Meilenstein"), _("Bisher"), _("Neu"), _("Verschiebung"), _("Geändert am"), _("Von")], [3, 1.4, 1.4, 1.2, 1.6, 1.8],
+            pdf.table([_("Meilenstein"), _("Bisher"), _("Neu"), _("Verschiebung"), _("Geändert am"), _("Geändert von")], [3, 1.4, 1.4, 1.2, 1.6, 1.8],
                       [[name, date(was), date(new),
                         (_("{days:+d} Tage", days=(plans.day(new) - plans.day(was)).days) if plans.day(new) and plans.day(was) else "–"),
                         when(at), (user_name(by) if user_name and by is not None else "–")]

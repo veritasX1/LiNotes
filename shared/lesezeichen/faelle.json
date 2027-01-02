@@ -1,0 +1,329 @@
+{
+ "_": "Card 8e7f3e21, bookmarks: Android and Ubuntu read the same cases. notizen: id -> data. Every case: marks before, what is done, marks after. sichtbar: which can be used now.",
+ "notizen": {
+  "a": {},
+  "b": {
+   "trashed": 1
+  },
+  "c": {
+   "enc": {}
+  }
+ },
+ "faelle": [
+  {
+   "name": "new at the end",
+   "vorher": [
+    {
+     "k": "note",
+     "n": "a"
+    }
+   ],
+   "tun": "toggle",
+   "was": {
+    "k": "search",
+    "q": "Zug",
+    "in": "all"
+   },
+   "nachher": [
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "search",
+     "q": "Zug",
+     "in": "all"
+    }
+   ]
+  },
+  {
+   "name": "again removes it",
+   "vorher": [
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    }
+   ],
+   "tun": "toggle",
+   "was": {
+    "k": "note",
+    "n": "a"
+   },
+   "nachher": [
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    }
+   ]
+  },
+  {
+   "name": "same search elsewhere is another one",
+   "vorher": [
+    {
+     "k": "search",
+     "q": "Zug",
+     "in": "all"
+    }
+   ],
+   "tun": "toggle",
+   "was": {
+    "k": "search",
+    "q": "Zug",
+    "in": "folder:x"
+   },
+   "nachher": [
+    {
+     "k": "search",
+     "q": "Zug",
+     "in": "all"
+    },
+    {
+     "k": "search",
+     "q": "Zug",
+     "in": "folder:x"
+    }
+   ]
+  },
+  {
+   "name": "up, past one that is not to be seen",
+   "vorher": [
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "note",
+     "n": "b"
+    },
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    }
+   ],
+   "tun": "auf",
+   "was": {
+    "k": "heading",
+    "n": "a",
+    "x": "Teil"
+   },
+   "nachher": [
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    },
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "note",
+     "n": "b"
+    }
+   ]
+  },
+  {
+   "name": "down",
+   "vorher": [
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    },
+    {
+     "k": "note",
+     "n": "c"
+    }
+   ],
+   "tun": "ab",
+   "was": {
+    "k": "note",
+    "n": "a"
+   },
+   "nachher": [
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    },
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "note",
+     "n": "c"
+    }
+   ]
+  },
+  {
+   "name": "first stays first",
+   "vorher": [
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "note",
+     "n": "c"
+    }
+   ],
+   "tun": "auf",
+   "was": {
+    "k": "note",
+    "n": "a"
+   },
+   "nachher": [
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "note",
+     "n": "c"
+    }
+   ]
+  },
+  {
+   "name": "locking takes the headings of this note",
+   "vorher": [
+    {
+     "k": "note",
+     "n": "c"
+    },
+    {
+     "k": "heading",
+     "n": "c",
+     "x": "Geheim"
+    },
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    }
+   ],
+   "tun": "sperren",
+   "was": {
+    "k": "note",
+    "n": "c"
+   },
+   "nachher": [
+    {
+     "k": "note",
+     "n": "c"
+    },
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Teil"
+    }
+   ]
+  },
+  {
+   "name": "a note deleted for good takes its bookmarks along",
+   "vorher": [
+    {
+     "k": "note",
+     "n": "a"
+    },
+    {
+     "k": "heading",
+     "n": "a",
+     "x": "Plan"
+    },
+    {
+     "k": "heading",
+     "n": "b",
+     "x": "Plan"
+    },
+    {
+     "k": "search",
+     "q": "a",
+     "in": "all"
+    }
+   ],
+   "tun": "geloescht",
+   "was": {
+    "k": "note",
+    "n": "a"
+   },
+   "nachher": [
+    {
+     "k": "heading",
+     "n": "b",
+     "x": "Plan"
+    },
+    {
+     "k": "search",
+     "q": "a",
+     "in": "all"
+    }
+   ]
+  }
+ ],
+ "sichtbar": {
+  "marks": [
+   {
+    "k": "note",
+    "n": "a"
+   },
+   {
+    "k": "note",
+    "n": "b"
+   },
+   {
+    "k": "note",
+    "n": "c"
+   },
+   {
+    "k": "note",
+    "n": "weg"
+   },
+   {
+    "k": "heading",
+    "n": "a",
+    "x": "Teil"
+   },
+   {
+    "k": "heading",
+    "n": "b",
+    "x": "Teil"
+   },
+   {
+    "k": "heading",
+    "n": "c",
+    "x": "Teil"
+   },
+   {
+    "k": "search",
+    "q": "Zug",
+    "in": "all"
+   },
+   {
+    "k": "search",
+    "q": " ",
+    "in": "all"
+   },
+   {
+    "k": "spaeter"
+   }
+  ],
+  "davon": [
+   0,
+   2,
+   4,
+   7
+  ]
+ }
+}

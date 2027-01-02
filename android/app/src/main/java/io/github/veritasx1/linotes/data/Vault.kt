@@ -15,6 +15,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object Vault {
     const val ITERATIONS = 200_000
+    const val MIN_LENGTH = 6
     private const val CHECK = "LiNotes"
     private val random = SecureRandom()
 
@@ -67,6 +68,20 @@ object Vault {
 
     fun checkKey(vault: JSONObject, key: ByteArray): Boolean =
         try { open(key, vault.getJSONObject("check")) == "\"$CHECK\"" } catch (error: Exception) { false }
+
+    /** Keeps the key of the password before, and those before that, sealed with the new one (21bc1cb8): a note that still comes with an old key
+     *  – this phone died while sending, another device was offline – can be opened. Newest first, twin of vault.py. */
+    fun keepFormer(data: JSONObject, newKey: ByteArray, former: List<ByteArray>): JSONObject =
+        data.put("frueher", org.json.JSONArray(former.map { seal(newKey, "\"${b64(it)}\"") }))
+
+    fun former(vault: JSONObject, key: ByteArray): List<ByteArray> = vault.optJSONArray("frueher")?.let { a ->
+        (0 until a.length()).mapNotNull { i -> try { unb64(open(key, a.getJSONObject(i)).trim('"')).takeIf { it.size == 32 } } catch (error: Exception) { null } }
+    }.orEmpty()
+
+    /** With the key of now, else with one from before. Throws when none of them fits. */
+    fun openBody(key: ByteArray, box: JSONObject, vault: JSONObject?): org.json.JSONArray = try { openBody(key, box) } catch (error: Exception) {
+        vault?.let { former(it, key) }.orEmpty().firstNotNullOfOrNull { try { openBody(it, box) } catch (_: Exception) { null } } ?: throw error
+    }
 
     /** Encrypt a note body (list of blocks) the same way as the Linux app: {"body": [...]}. */
     fun sealBody(key: ByteArray, body: org.json.JSONArray): JSONObject =

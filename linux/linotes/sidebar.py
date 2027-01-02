@@ -1,5 +1,7 @@
 """Sidebar: folders, smart folders, shopping lists, boards and tags."""
 
+from collections import Counter
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -12,14 +14,25 @@ from . import model
 from . import smoothscroll
 from . import uiprefs
 from .icons import Icon, drag_autoscroll, drag_source, drop_target
-from .i18n import _
+from .i18n import _, ngettext
+
+
+def row_spec(key, icon, label, count=None, owner_hint=None, depth=0, expander=None, badges=()):
+    """What SidebarRow takes, as a tuple – to compare before a row is built."""
+    return key, icon, label, count, owner_hint, depth, expander, badges
 
 
 class SidebarRow(Gtk.ListBoxRow):
 
+    @staticmethod
+    def signature_of(key, icon, label, count=None, owner_hint=None, depth=0, expander=None, badges=()):
+        """Everything the row shows, except the number – that one is changed in place."""
+        return key, icon, label, count is None, owner_hint, depth, expander[0] if expander else None, tuple(badges)
+
     def __init__(self, key, icon, label, count=None, owner_hint=None, depth=0, expander=None, badges=()):
         super().__init__()
         self.key = key
+        self.signature = self.signature_of(key, icon, label, count, owner_hint, depth, expander, badges)
         self.set_tooltip_text(label)
         box = Gtk.Box(spacing=10)
         box.set_margin_top(5)
@@ -55,11 +68,16 @@ class SidebarRow(Gtk.ListBoxRow):
             hint.add_css_class("sidebar-badge")
             hint.set_tooltip_text(owner_hint)
             box.append(hint)
+        self.number = None
         if count is not None:
-            number = Gtk.Label(label=str(count))
-            number.add_css_class("sidebar-count")
-            box.append(number)
+            self.number = Gtk.Label(label=str(count))
+            self.number.add_css_class("sidebar-count")
+            box.append(self.number)
         self.set_child(box)
+
+    def set_count(self, count):
+        if self.number is not None:
+            self.number.set_label(str(count))
 
 
 class Sidebar(Gtk.Box):
@@ -76,12 +94,18 @@ class Sidebar(Gtk.Box):
         self.selected_key = None
         self.collapsed = set()
         self.active_tags = set()
+        self.note_tags = {}         # note id -> (its data, its tags)
+        self.tags_state = None      # what refresh_tags() built last
         self.updating = False
+        self.marks = []             # the bookmarks to be seen, in the order of their rows
 
         self.list = Gtk.ListBox()
         self.list.add_css_class("navigation-sidebar")
         self.list.set_header_func(self.header_func)
         self.list.connect("row-selected", self.on_row_selected)
+        # "Heute" is no place but something to do: only a click or Enter, passing over it with the arrow keys makes no note.
+        self.list.connect("row-activated", lambda _list, row: self.window.open_today() if row.key == "today" else
+                          self.window.open_mark(self.marks[int(row.key[5:])]) if row.key.startswith("mark:") else None)
 
         click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
         click.connect("pressed", self.on_context)
@@ -172,7 +196,7 @@ class Sidebar(Gtk.Box):
     def refresh(self):
         self.updating = True
         selected = self.selected_key
-        self.list.remove_all()
+        self.wanted = []
         sync = self.sync
         user_id = sync.user_id
         notes = [note for note in sync.objects("note")]
@@ -183,41 +207,50 @@ class Sidebar(Gtk.Box):
         def count(predicate):
             return sum(1 for note in live if predicate(note))
 
-        self.add(SidebarRow("all", "notes", _("Alle Notizen"), len(live)), _("Notizen"))
+        # Bookmarks (8e7f3e21) on top; without any there is no such section.
+        self.marks = [mark for mark in sync.marks() if sync.mark_usable(mark)]
+        for place, mark in enumerate(self.marks):
+            title, where = self.window.mark_label(mark)
+            searching = mark["k"] == "search"
+            self.want(row_spec(f"mark:{place}", "search" if searching else "bookmark", title,
+                               badges=(("folder" if searching else "notes", where),) if where else ()), _("Lesezeichen"))
+        self.want(row_spec("today", "calendar", _("Heute")), _("Notizen"))
+        self.want(row_spec("all", "notes", _("Alle Notizen"), len(live)), _("Notizen"))
 
         folders = sync.objects("folder")
         self.add_folder_tree([f for f in folders if not f.get("share")], _("Notizen"), count)
         locked = count(lambda note: bool(note["data"].get("enc")))
-        self.add(SidebarRow("locked", "lock", _("Gesperrt"), locked), _("Notizen"))
+        self.want(row_spec("locked", "lock", _("Gesperrt"), locked), _("Notizen"))
         trashed = sum(1 for note in notes if note["data"].get("trashed"))
-        self.add(SidebarRow("trash", "trash", _("Zuletzt gelöscht"), trashed), _("Notizen"))
+        self.want(row_spec("trash", "trash", _("Zuletzt gelöscht"), trashed), _("Notizen"))
 
         self.add_folder_tree([f for f in folders if f.get("share")], _("Geteilt"), count)
         # Single notes shared with me (outside a shared folder of mine).
         loose = [note for note in live if note.get("share") and not self.sync.get(note["data"].get("folder") or "")]
         if loose:
-            self.add(SidebarRow("shared-notes", "person", _("Mit mir geteilt"), len(loose)), _("Geteilt"))
+            self.want(row_spec("shared-notes", "person", _("Mit mir geteilt"), len(loose)), _("Geteilt"))
 
-        items = sync.objects("item")
+        open_items_of = Counter(item["data"].get("list") for item in sync.objects("item") if not item["data"].get("done"))
         for shopping in sorted((l for l in sync.objects("list") if not model.archived(l)),
                                key=lambda l: (l["data"].get("order", 0), l["data"].get("name", ""))):
-            open_items = sum(1 for item in items if item["data"].get("list") == shopping["id"] and not item["data"].get("done"))
-            self.add(SidebarRow("list:" + shopping["id"], "cart", shopping["data"].get("name", "Liste"), open_items,
+            open_items = open_items_of[shopping["id"]]
+            self.want(row_spec("list:" + shopping["id"], "cart", shopping["data"].get("name", "Liste"), open_items,
                                 badges=self.place_badges(shopping)), "Listen")
 
-        cards = sync.objects("card")
+        cards_of = Counter(card["data"].get("board") for card in sync.objects("card") if not card["data"].get("archived"))
         for board in sorted((b for b in sync.objects("board") if not model.archived(b)),
                             key=lambda b: (b["data"].get("order", 0), b["data"].get("name", ""))):
-            open_cards = sum(1 for card in cards if card["data"].get("board") == board["id"] and not card["data"].get("archived"))
-            self.add(SidebarRow("board:" + board["id"], "board", board["data"].get("name", "Board"), open_cards,
+            open_cards = cards_of[board["id"]]
+            self.want(row_spec("board:" + board["id"], "board", board["data"].get("name", "Board"), open_cards,
                                 badges=self.place_badges(board)), "Aufgaben")
 
         for plan in sorted((p for p in sync.objects("plan") if not model.archived(p)),
                            key=lambda p: (p["data"].get("order", 0), p["data"].get("name", ""))):
-            self.add(SidebarRow("plan:" + plan["id"], "table", plan["data"].get("name") or _("Plan"), None,
+            self.want(row_spec("plan:" + plan["id"], "table", plan["data"].get("name") or _("Plan"), None,
                                 badges=self.place_badges(plan)), "Pläne")
 
         self.add_archive(archived_notes)
+        self.show_wanted()
         self.refresh_tags(live)
         self.updating = False
         self.select(selected or "all", emit=False)
@@ -236,9 +269,9 @@ class Sidebar(Gtk.Box):
             owner_hint = None
             if shared and depth == 0 and folder["owner"] != self.sync.user_id:
                 owner_hint = _("Von {person} geteilt", person=self.sync.user_name(folder['owner']))
-            self.add(SidebarRow(
+            self.want(row_spec(
                 "folder:" + folder["id"], "folder-shared" if shared and depth == 0 else "folder",
-                folder["data"].get("name", "Ordner"),
+                folder["data"].get("name") or ngettext("Ordner", "Ordner", 1),
                 count(lambda note, fid=folder["id"]: note["data"].get("folder") == fid), owner_hint, depth,
                 (expanded, lambda fid=folder["id"]: self.toggle_folder(fid)) if has_children else None,
             ), section)
@@ -257,10 +290,10 @@ class Sidebar(Gtk.Box):
         def toggle():
             uiprefs.put("archive_open", not bool(uiprefs.get("archive_open", False)))
             self.refresh()
-        self.add(SidebarRow("archive", "archive", _("Archiv"), total, expander=(open_, toggle) if containers else None), _("Archiv"))
+        self.want(row_spec("archive", "archive", _("Archiv"), total, expander=(open_, toggle) if containers else None), _("Archiv"))
         if open_:
             for kind, icon, obj in sorted(containers, key=lambda entry: (entry[0], (entry[2]["data"].get("name") or "").lower())):
-                self.add(SidebarRow(f"{kind}:{obj['id']}", icon, obj["data"].get("name") or _("Ohne Namen"), None, depth=1,
+                self.want(row_spec(f"{kind}:{obj['id']}", icon, obj["data"].get("name") or _("Ohne Namen"), None, depth=1,
                                     badges=self.place_badges(obj)), _("Archiv"))
 
     def place_badges(self, obj):
@@ -277,8 +310,31 @@ class Sidebar(Gtk.Box):
         self.collapsed ^= {folder_id}
         self.refresh()
 
-    def add(self, row, section):
+    def want(self, spec, section):
+        self.wanted.append((spec, section))
+
+    def show_wanted(self):
+        """Rows that stay the same keep their widget, a new number is written into it: building the whole sidebar
+        anew at every change by anybody took longer than the change itself (card 32d99168)."""
+        old = []
+        while (row := self.list.get_row_at_index(len(old))) is not None:
+            old.append(row)
+        new = [(SidebarRow.signature_of(*spec), section) for spec, section in self.wanted]
+        if [(row.key, row.section) for row in old] != [(signature[0], section) for signature, section in new]:
+            self.list.remove_all()
+            for spec, section in self.wanted:
+                self.add(SidebarRow(*spec), section)
+            return
+        for position, (row, (spec, section), (signature, _s)) in enumerate(zip(old, self.wanted, new)):
+            if row.signature == signature:
+                row.set_count(spec[3])
+            else:
+                self.list.remove(row)
+                self.add(SidebarRow(*spec), section, position)
+
+    def add(self, row, section, position=-1):
         row.section = section
+        row.set_selectable(row.key != "today" and not row.key.startswith("mark:"))
         kind = row.key.partition(":")[0]
         if kind in ("folder", "list", "board", "plan"):
             drag_source(row, row.key)
@@ -286,7 +342,7 @@ class Sidebar(Gtk.Box):
             # Notes, folders, lists and boards can be dropped onto a folder (not board cards).
             drop_target(row, lambda payload, key=row.key: payload.partition(":")[0] in ("note", "folder", "list", "board", "plan")
                         and payload != key, lambda payload, key=row.key: self.window.drop_on(key, payload))
-        self.list.append(row)
+        self.list.insert(row, position)
 
     def header_func(self, row, before):
         if before is None or before.section != row.section:
@@ -351,18 +407,27 @@ class Sidebar(Gtk.Box):
         self.tags_hover_source = GLib.timeout_add(250 if inside else 450, apply)
 
     def refresh_tags(self, notes):
-        tags = {}
+        tags, seen = {}, {}
         for note in notes:
-            for tag in model.note_tags(note):
+            known = self.note_tags.get(note["id"])
+            if known is None or known[0] is not note["data"]:       # only a changed note is searched again
+                known = (note["data"], model.note_tags(note))
+            seen[note["id"]] = known
+            for tag in model.tag_levels(known[1]):
                 tags[tag] = tags.get(tag, 0) + 1
+        self.note_tags = seen
         self.active_tags &= set(tags)
+        state = (tags, set(self.active_tags))
+        if state == self.tags_state:
+            return
+        self.tags_state = state
         self.fill_active_tags()
         child = self.tags_box.get_first_child()
         while child is not None:
             following = child.get_next_sibling()
             self.tags_box.remove(child)
             child = following
-        for tag in sorted(tags):
+        for tag in sorted(tags, key=lambda tag: tag.split("/")):   # what is below a tag comes right after it
             button = Gtk.ToggleButton(label="#" + tag)
             button.add_css_class("tag-chip")
             button.set_active(tag in self.active_tags)
@@ -450,4 +515,7 @@ class Sidebar(Gtk.Box):
             self.window.popup_menu(self.window.new_menu, self.list, x, y)
             return
         kind, object_id = row.key.split(":", 1)
+        if kind == "mark":
+            self.window.mark_menu(self.marks[int(object_id)], self.list, x, y)
+            return
         self.window.object_menu(kind, object_id, self.list, x, y)

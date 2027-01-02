@@ -14,11 +14,11 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk
 
 from . import e2e, pairing
 from . import smoothscroll
-from .api import Api, ApiError, OfflineError
-from .dialogs import error_text, run_async
+from .api import Api, ApiError, OfflineError, allowed
+from .dialogs import confirm, error_text, loses_inside_text, run_async
 from .qrcodegen import QrCode
 from .sync import device_name
-from .i18n import _
+from .i18n import _, ngettext
 
 
 def contacts_id(sync):
@@ -228,16 +228,28 @@ class Onboarding(Gtk.Box):
         text = self.server_row.get_text().strip().rstrip("/")
         if not text:
             return
-        if not text.startswith(("http://", "https://")):
+        if not text.lower().startswith(("http://", "https://")):
             text = "https://" + text
         self.server_error.set_visible(False)
+        # Card 6cf31f78: without https everybody on the way could read the sign-in, and who writes when.
+        if not allowed(text):
+            self.fail(self.server_error, _("LiNotes verbindet sich nur verschlüsselt. Bitte eine Adresse mit https:// eintragen."))
+            return
+        if text.lower().startswith("http://"):
+            confirm(self.window, _("Verbindung ohne Verschlüsselung?"),
+                    _("Diese Adresse liegt in deinem eigenen Netz. Deine Notizen bleiben Ende-zu-Ende verschlüsselt. Wer im selben Netz mitliest, kann aber deine Anmeldung abfangen und sehen, wann du etwas änderst. Mit https:// ist auch das geschützt."),
+                    _("Trotzdem verbinden"), lambda: self.ask_server(text))
+            return
+        self.ask_server(text)
+
+    def ask_server(self, text):
 
         def done(result, error):
             if error is not None or result.get("app") != "LiNotes":
                 self.fail(self.server_error, _("Unter dieser Adresse läuft kein LiNotes-Server.") if error is None else error_text(error))
                 return
             if result.get("protocol") != 2:
-                self.fail(self.server_error, _("Dieser Server ist zu alt für diese App."))
+                self.fail(self.server_error, _("LiNotes und dieser Server passen nicht zusammen. Aktualisiere LiNotes. Hilft das nicht, wende dich an die Person, die den Server betreibt."))
                 return
             self.server = text
             self.show("choice")
@@ -253,7 +265,7 @@ class Onboarding(Gtk.Box):
             (_("Mit anderem Gerät verbinden"), _("Deinen Account gibt es schon, z. B. auf dem Handy."), "link"),
             (_("Mit Schlüsseldatei wiederherstellen"), _("Aus deiner Notfall-Sicherung."), "keyfile"),
         ):
-            row = Adw.ActionRow(title=title, subtitle=subtitle, activatable=True)
+            row = Adw.ActionRow(use_markup=False, title=title, subtitle=subtitle, activatable=True)
             row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
             row.connect("activated", lambda _row, t=target: self.show(t))
             group.add(row)
@@ -402,13 +414,17 @@ class Onboarding(Gtk.Box):
         passphrase = self.passphrase_row.get_text()
 
         def call():
-            data = json.loads(Path(self.keyfile_path).read_text())
+            with open(self.keyfile_path, "rb") as file:
+                raw = file.read(e2e.KEYFILE_MOST_BYTES + 1)
+            if len(raw) > e2e.KEYFILE_MOST_BYTES:
+                raise e2e.CryptoError("not a LiNotes key file")
+            data = json.loads(raw.decode("utf-8-sig"))          # some editors put a mark in front
             server, username, account = e2e.import_keyfile(data, passphrase)
             return server, account, Api(server).login(username, account.auth, device_name())
 
         def done(result, error):
             if error is not None:
-                message = _("Falsche Passphrase oder keine gültige Schlüsseldatei.") if isinstance(error, (e2e.CryptoError, ValueError, KeyError)) else error_text(error)
+                message = _("Falsche Passphrase oder keine gültige Schlüsseldatei.") if isinstance(error, (e2e.CryptoError, ValueError, KeyError, RecursionError)) else error_text(error)
                 self.fail(self.keyfile_error, message)
                 return
             server, account, response = result
@@ -442,7 +458,7 @@ class KeyfileDialog(Adw.Dialog):
         self.error = Gtk.Label(wrap=True, visible=False)
         self.error.add_css_class("error")
         box.append(self.error)
-        save = pill(_("Schlüsseldatei speichern …"))
+        save = pill(_("Schlüsseldatei sichern …"))
         save.connect("clicked", lambda _b: self.save())
         box.append(save)
         view.set_content(box)
@@ -458,7 +474,7 @@ class KeyfileDialog(Adw.Dialog):
             self.error.set_label(_("Die Passphrasen stimmen nicht überein."))
             self.error.set_visible(True)
             return
-        dialog = Gtk.FileDialog(title=_("Schlüsseldatei speichern"))
+        dialog = Gtk.FileDialog(title=_("Schlüsseldatei sichern"))
         dialog.set_initial_name(f"LiNotes-{self.sync.user['username']}.linoteskey")
 
         def chosen(dialog, result):
@@ -470,7 +486,7 @@ class KeyfileDialog(Adw.Dialog):
             Path(path).write_text(json.dumps(data, indent=1))
             Path(path).chmod(0o600)
             self.sync.mark_keyfile_saved()
-            self.window.toast(_("Schlüsseldatei gespeichert"))
+            self.window.toast(_("Schlüsseldatei gesichert"))
             self.close()
         dialog.save(self.window, None, chosen)
 
@@ -483,7 +499,7 @@ def approve_device(window, channel):
     sync = window.sync
     dialog = Adw.AlertDialog(
         heading=_("Neues Gerät verbinden?"),
-        body=_("„{value}“ möchte sich mit deinem Account verbinden. Gib den 6-stelligen Code ein, der dort angezeigt wird. Wenn du das nicht selbst warst, tippe auf „Ablehnen“.", value=channel.get('note') or 'Ein neues Gerät'),
+        body=_("„{value}“ möchte sich mit deinem Account verbinden. Gib den 6-stelligen Code ein, der dort angezeigt wird. Wenn du das nicht selbst warst, tippe auf „Ablehnen“.", value=channel.get('note') or _("Ein neues Gerät")),
     )
     entry = Gtk.Entry(placeholder_text="123 456", max_length=7, input_purpose=Gtk.InputPurpose.DIGITS, activates_default=True)
     dialog.set_extra_child(entry)
@@ -539,7 +555,7 @@ class PeopleDialog(Adw.Dialog):
             state = verified_state(self.sync, user)
             subtitle = {"verified": _("✓ verifiziert"), "unverified": _("noch nicht verifiziert"),
                         "changed": _("⚠ Schlüssel hat sich geändert – bitte neu verifizieren")}[state]
-            row = Adw.ActionRow(title=user["name"], subtitle=f"@{user['username']} · {subtitle}")
+            row = Adw.ActionRow(use_markup=False, title=user["name"], subtitle=f"@{user['username']} · {subtitle}")
             if state != "verified":
                 button = Gtk.Button(label=_("Verifizieren"), valign=Gtk.Align.CENTER)
                 button.connect("clicked", lambda _b, u=user: VerifyDialog(self.window, u, on_done=self.fill).present(self.window))
@@ -607,7 +623,7 @@ def answer_verification(window, channel):
     if other is None:
         return
     dialog = Adw.AlertDialog(
-        heading=_("{value} möchte euch verifizieren", value=other['name']),
+        heading=_("{value} möchte sich mit dir verifizieren", value=other['name']),
         body=_("Gib den Code ein, den {value} dir zeigt oder vorliest.", value=other['name']),
     )
     entry = Gtk.Entry(placeholder_text="123 456", max_length=7, input_purpose=Gtk.InputPurpose.DIGITS, activates_default=True)
@@ -641,7 +657,7 @@ def answer_verification(window, channel):
 class ShareDialog(Adw.Dialog):
 
     def __init__(self, window, obj):
-        kinds = {"folder": _("Ordner"), "note": _("Notiz"), "list": _("Liste"), "board": _("Board")}
+        kinds = {"folder": ngettext("Ordner", "Ordner", 1), "note": _("Notiz"), "list": _("Liste"), "board": _("Board")}
         super().__init__(title=_("{name} teilen", name=kinds.get(obj['kind'], 'Objekt')))
         self.window = window
         self.sync = window.sync
@@ -653,7 +669,10 @@ class ShareDialog(Adw.Dialog):
         description = _("Wähle, wer mitlesen und mitbearbeiten darf.")
         if obj["kind"] == "folder":
             description += _(" Alles in diesem Ordner wird mitgeteilt – Unterordner, Notizen, Listen und Boards.")
-        group = Adw.PreferencesGroup(title=obj["data"].get("name") or "", description=description)
+        self.locked = self.sync.locked_inside(obj["id"])
+        if self.locked:
+            description += " " + _("Gesperrte Notizen darin bleiben privat.")
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(obj["data"].get("name") or ""), description=GLib.markup_escape_text(description))
         current = set(self.sync.share_members(obj.get("share"))) - {self.sync.user_id}
         self.checks = {}
         users = other_users(self.sync)
@@ -662,7 +681,7 @@ class ShareDialog(Adw.Dialog):
                                     subtitle=_("Erzeuge im Account-Menü einen Einladungscode.")))
         for user in users:
             state = verified_state(self.sync, user)
-            row = Adw.ActionRow(title=user["name"])
+            row = Adw.ActionRow(use_markup=False, title=user["name"])
             if state == "verified":
                 check = Gtk.CheckButton(active=user["id"] in current, valign=Gtk.Align.CENTER)
                 row.add_prefix(check)
@@ -677,7 +696,7 @@ class ShareDialog(Adw.Dialog):
             group.add(row)
         page_widget.add(group)
         if obj["owner"] != self.sync.user_id:
-            group.set_description(_("Geteilt von {person}. Nur wer es erstellt hat, kann die Freigabe ändern.", person=self.sync.user_name(obj['owner'])))
+            group.set_description(_("Geteilt von {person}. Nur wer es erstellt hat, kann die Freigabe ändern.", person=GLib.markup_escape_text(self.sync.user_name(obj["owner"]) or "")))
             for check in self.checks.values():
                 check.set_sensitive(False)
         actions = Adw.PreferencesGroup()
@@ -698,13 +717,19 @@ class ShareDialog(Adw.Dialog):
 
         def done(_result, error):
             if error is not None:
-                self.window.toast(_("Teilen fehlgeschlagen: {error}", error=error))
+                self.window.toast(_("Teilen fehlgeschlagen: {error}", error=error_text(error) if isinstance(error, OfflineError) else error))
             else:
-                self.window.toast(_("Geteilt") if members else _("Nicht mehr geteilt"))
+                self.window.toast(_("Nicht mehr geteilt") if not members else
+                                  _("Geteilt – gesperrte Notizen darin bleiben privat") if self.locked else ngettext("Geteilt", "Geteilt", 1))
             self.window.refresh_all()
-        # Re-encrypting (and re-uploading pictures) may take a moment.
-        run_async(lambda: sync.set_sharing(self.obj["id"], members), done)
-        self.close()
+        def start():
+            # Re-encrypting (and re-uploading pictures) may take a moment.
+            run_async(lambda: sync.set_sharing(self.obj["id"], members), done)
+            self.close()
+        if self.obj["kind"] == "folder" and sync.loses_inside_by_sharing(self.obj["id"], members):
+            confirm(self, self.obj["data"].get("name") or "", loses_inside_text(), _("Trotzdem übernehmen"), start, destructive=False)
+        else:
+            start()
 
 
 # ================================================================
@@ -715,29 +740,37 @@ HELP = [
     (_("Erste Schritte"), [
         (_("Ohne Server"), _("Beim ersten Start „Ohne Server nutzen“ wählen: LiNotes ist dann einfach ein Notizen-Programm, alles liegt verschlüsselt nur auf diesem Computer. Später im Account-Menü „Mit Server verbinden …“ wählen – deine Notizen werden dann hochgeladen und lassen sich teilen und auf anderen Geräten nutzen.")),
         (_("Account anlegen"), _("Beim ersten Start gibst du die Adresse deines LiNotes-Servers ein und wählst „Neuen Account erstellen“. Dafür brauchst du einen Einladungscode von der Person, die den Server betreibt. Ein Passwort gibt es nicht – dein Account ist durch einen Schlüssel geschützt, der nur auf deinen Geräten liegt.")),
-        (_("Schlüsseldatei sichern"), _("Speichere direkt danach die Schlüsseldatei (Account-Menü → „Schlüsseldatei sichern“) und lege sie z. B. auf einem USB-Stick an einen sicheren Ort. Ohne Gerät und ohne Schlüsseldatei kann niemand – auch nicht der Server-Betreiber – deine Notizen wiederherstellen.")),
+        (_("Schlüsseldatei sichern"), _("Sichere direkt danach die Schlüsseldatei (Account-Menü → „Schlüsseldatei sichern“) und lege sie z. B. auf einem USB-Stick an einen sicheren Ort. Ohne Gerät und ohne Schlüsseldatei kann niemand – auch nicht der Server-Betreiber – deine Notizen wiederherstellen.")),
         (_("Weiteres Gerät"), _("Auf dem neuen Gerät „Mit anderem Gerät verbinden“ wählen und deinen Benutzernamen eingeben. Auf einem Gerät, auf dem du schon angemeldet bist, erscheint dann eine Anfrage: dort den 6-stelligen Code eintippen oder mit dem Handy den QR-Code scannen.")),
     ]),
     (_("Notizen"), [
         (_("Formatieren"), _("Über „Aa“ wählst du Titel, Überschrift, Unterüberschrift, Text, Monospace, Listen oder Zitat. Tastenkürzel wie auf dem Mac: Strg+Umschalt+T (Titel), +H (Überschrift), +J (Unterüberschrift), +B (Text), +L (Checkliste), +7/8/9 (Listen); Strg+B/I/U für fett, kursiv, unterstrichen.")),
+        (_("Hinweis-Kästen"), _("Über „Aa“ setzt du Absätze in einen farbigen Kasten: Info, Tipp, Warnung oder Frage. Eine leere Zeile mit Enter beendet den Kasten, erneutes Antippen macht wieder normalen Text daraus. Ab zwei Zeilen klappst du ihn über das Zeichen am Rand ein und aus.")),
         (_("Checklisten"), _("Kreis anklicken, um einen Punkt abzuhaken. Tab rückt ein, Umschalt+Tab aus. Eine leere Zeile beendet die Liste. Im Format-Menü kannst du abgehakte Punkte automatisch nach unten sortieren lassen.")),
         (_("Tags"), _("Schreibe #Wort in eine Notiz – der Tag erscheint unten in der Seitenleiste zum Filtern.")),
-        (_("Profi-Funktionen"), _("Ab Werk zeigt LiNotes nur, was man im Alltag braucht. Im Darstellungsmenü (⋯) „Profi-Funktionen“ einschalten – dann gibt es im Format-Menü zusätzlich Code mit Syntaxfarben (Python, Kotlin, Shell, JSON) und Fußnoten/Quellen – hochgestellte Nummern im Text, die Liste „Fußnoten und Quellen“ unter der Notiz und im PDF; Nummer antippen zum Bearbeiten – sowie Formeln in LaTeX-Schreibweise („Formel (LaTeX) …“, z. B. \\frac{a}{b}, x^2, \\sqrt{x}, \\sum_{i=1}^{n}, Matrizen und Fallunterscheidungen), sauber gesetzt in der Notiz und im PDF, ohne Internet; Formel anklicken zum Ändern, unbekannte Befehle werden rot markiert. Der Schalter gilt für deinen Account auf allen Geräten. Notizen, die solche Elemente schon enthalten, werden immer richtig angezeigt. Ein leerer Code-Absatz mit Enter beendet den Code-Block.")),
+        (_("Profi-Funktionen"), _("Ab Werk zeigt LiNotes nur, was man im Alltag braucht. Im Darstellungsmenü (⋯) „Profi-Funktionen“ einschalten – dann gibt es im Format-Menü zusätzlich Code mit Syntaxfarben (Python, Kotlin, Shell, JSON) und Fußnoten/Quellen – hochgestellte Nummern im Text, die Liste „Fußnoten und Quellen“ unter der Notiz und im PDF; zum Bearbeiten auf die Nummer klicken – sowie Formeln in LaTeX-Schreibweise („Formel (LaTeX) …“, z. B. \\frac{a}{b}, x^2, \\sqrt{x}, \\sum_{i=1}^{n}, Matrizen und Fallunterscheidungen), sauber gesetzt in der Notiz und im PDF, ohne Internet; Formel anklicken zum Ändern, unbekannte Befehle werden rot markiert. Der Schalter gilt für deinen Account auf allen Geräten. Notizen, die solche Elemente schon enthalten, werden immer richtig angezeigt. Ein leerer Code-Absatz mit Enter beendet den Code-Block.")),
+        (_("Tagesnotiz"), _("„Heute“ oben in der Seitenleiste (Strg+T) öffnet die Notiz für heute oder legt sie an. Sie bleibt die Notiz des Tages, wenn du den Titel änderst. Anderer Ordner: Rechtsklick auf den Ordner → „Tagesnotizen hier ablegen“.")),
+        (_("Audio aufnehmen"), _("Über die Wellenform in der Symbolleiste. Die Aufnahme steht neben der Notiz, du kannst dabei weiterschreiben. Anhalten, anhören und fortsetzen geht jederzeit, „Fertig“ legt sie verschlüsselt in die Notiz. Unter „⋯“ gibst du ihr einen Namen.")),
+        (_("Auf Überschriften verlinken"), _("Tippe „>>“ und den Anfang einer Überschrift, um direkt dorthin zu verlinken. Mit „Titel#Überschrift“ suchst du in einer bestimmten Notiz.")),
+        (_("Lesezeichen"), _("Eine Notiz, eine Überschrift oder eine Suche, die du oft brauchst, merkst du dir als Lesezeichen: Rechtsklick auf die Notiz oder der Knopf unter dem Suchfeld. Lesezeichen stehen oben in der Seitenleiste, nur für dich. Ein Rechtsklick verschiebt oder entfernt sie.")),
+        (_("Alternative Titel"), _("Rechtsklick auf eine Notiz → „Alternative Titel …“: weitere Namen, durch Komma getrennt. Die Suche und „>>“ finden die Notiz auch darunter, ein Link zeigt weiter den echten Titel.")),
+        (_("Gliederung"), _("Mit Profi-Funktionen: Format-Menü (Aa) oder Rechtsklick auf die Notiz → „Gliederung …“ zeigt alle Überschriften. Ein Klick springt hin und klappt den Abschnitt darum auf.")),
         (_("Vorlagen"), _("„+“ über der Seitenleiste → „Neue Notiz aus Vorlage …“: mitgeliefert sind Besprechung, Protokoll, Reisecheckliste und Tagebuch. Eigene Vorlage: eine Notiz anlegen und Rechtsklick → „Als Vorlage verwenden“. {{Datum}}, {{Uhrzeit}} und {{Wochentag}} werden beim Anlegen durch die aktuellen Werte ersetzt, z. B. „Besprechung {{Datum}}“.")),
         (_("Link-Vorschau"), _("Steht eine Webadresse allein in einer Zeile, wird sie nach Enter zur Vorschau mit Titel, Bild und Domain – wenn du „Link-Vorschau (Webseite abrufen)“ im Darstellungsmenü (⋯) einschaltest; ab Werk ist sie aus. Dafür ruft nur dieser Computer die Seite ab, der Betreiber sieht dabei die Adresse deines Anschlusses. Die Vorschau liegt verschlüsselt in der Notiz, andere Geräte rufen nichts ab. Rechtsklick auf die Vorschau → „Nur als Adresse zeigen“. Gesperrte Notizen bekommen keine Vorschau.")),
-        (_("Gesperrte Notizen"), _("Über das Schloss sperrst du eine Notiz mit deinem Notizen-Passwort. Sie wird zusätzlich verschlüsselt und sperrt sich nach 10 Minuten ohne Benutzung wieder. Geteilte Notizen können nicht gesperrt werden.")),
+        (_("Gesperrte Notizen"), _("Über das Schloss sperrst du eine Notiz mit deinem Notizen-Passwort. Sie wird zusätzlich verschlüsselt und sperrt sich nach 5 Minuten ohne Benutzung wieder. Geteilte Notizen können nicht gesperrt werden. Der Titel bleibt sichtbar, auch im Lesezeichen. Der Inhalt nicht.")),
         (_("Gelöschte Notizen"), _("Gelöschte Notizen liegen 30 Tage in „Zuletzt gelöscht“ und lassen sich dort wiederherstellen.")),
     ]),
     (_("Teilen"), [
         (_("Personen verifizieren"), _("Bevor du etwas teilst, verifiziert ihr euch einmal: Account-Menü → „Personen“ → „Verifizieren“. Dein Gerät zeigt einen Code, die andere Person tippt ihn ein oder scannt den QR-Code. So kann niemand – auch nicht der Server – euch einen falschen Schlüssel unterschieben.")),
-        (_("Etwas teilen"), _("Rechtsklick auf einen Ordner, eine Liste, ein Board oder eine Notiz → „Teilen …“ und die Personen auswählen. Wird ein Ordner geteilt, gilt das für alle Notizen darin. Entfernst du jemanden, bekommt die Freigabe einen neuen Schlüssel: Deine Inhalte werden sofort neu verschlüsselt, die anderer Personen beim nächsten Abgleich ihrer Besitzer. Bis dahin liefert der Server sie nur noch an die Verbliebenen aus.")),
+        (_("Etwas teilen"), _("Rechtsklick auf einen Ordner, eine Liste, ein Board oder eine Notiz → „Teilen …“ und die Personen auswählen. Wird ein Ordner geteilt, gilt das für alle Notizen darin. Entfernst du jemanden, bekommt die Freigabe einen neuen Schlüssel: Deine Inhalte werden sofort neu verschlüsselt, die anderer Personen beim nächsten Abgleich ihrer Besitzer. Bis dahin gibt der Server sie nur noch an die übrigen Personen weiter.")),
+        (_("Änderungen anderer"), _("Hat jemand anderes eine geteilte Notiz geändert, steht in der Liste ein Punkt davor. Beim Öffnen sind die geänderten Zeilen markiert. In gesperrten Notizen gibt es nur den Punkt, keine markierten Zeilen: LiNotes merkt sich von ihnen nichts, was das Notizen-Passwort schützt.")),
     ]),
     (_("Listen und Aufgaben"), [
         (_("Listen"), _("Einträge oben eintippen – sie landen automatisch in der passenden Warengruppe. Mehrere Zeilen einfügen legt mehrere Einträge an. Abgehakt wird mit dem Kreis.")),
         (_("Aufgaben-Board"), _("Karten per Ziehen zwischen Spalten verschieben. Ein Klick öffnet Fälligkeit, Zuständigkeit, Priorität, Farbe und Notizen.")),
         (_("Entwicklungsprojekt"), _("Rechtsklick auf ein Board → „Als Entwicklungsprojekt führen“. Dann zeigen die Karten ihre Kurz-ID (zum Zitieren in Commits und Berichten) und im Dialog den Verlauf: wer die Karte wann in welche Spalte geschoben hat. Unter „Verifikation“ hängst du Nachweise an – Prüfprotokolle, Screenshots, Messdaten. Sie liegen verschlüsselt an der Karte, mit Zeitpunkt, Person und Prüfsumme (SHA-256). Für einfache Boards bleibt alles wie gewohnt.")),
-        (_("Pläne"), _("„+“ über der Seitenleiste → „Neuer Plan …“ und eine Vorlage wählen: Stundenplan, Schichtplan, Putzplan, OP-/Raumplan oder Projektplan. Raster: direkt in die Zellen schreiben, Rechtsklick für Farbe sowie Zeilen und Spalten (einfügen, verschieben, löschen). Projektplan: Aufgaben mit den Pfeilen ordnen oder „Nach Datum sortieren“; verschiebst du einen Meilenstein, bleibt der alte Termin blass sichtbar und das Plan-PDF listet die Verschiebung. „PDF …“ speichert den Plan zum Aushängen.")),
-        (_("Bericht"), _("Export-Symbol (Kasten mit Pfeil) oben im Board oder Rechtsklick aufs Board → „Bericht exportieren“: der aktuelle Stand als PDF (z. B. als Nachweis für Kunden) oder als CSV für Excel. Bei Entwicklungsprojekten mit Traceability-Matrix (Karte ↔ Commits ↔ Verifikation ↔ Abnahme); Nachweise stehen mit Prüfsumme darin, Bilder eingebettet.")),
+        (_("Pläne"), _("„+“ über der Seitenleiste → „Neuer Plan …“ und eine Vorlage wählen: Stundenplan, Schichtplan, Putzplan, OP-/Raumplan oder Projektplan. Raster: direkt in die Zellen schreiben, Rechtsklick für Farbe sowie Zeilen und Spalten (einfügen, verschieben, löschen). Projektplan: Aufgaben mit den Pfeilen ordnen oder „Nach Datum sortieren“; verschiebst du einen Meilenstein, bleibt der alte Termin blass sichtbar und das Plan-PDF listet die Verschiebung. „PDF …“ sichert den Plan zum Aushängen.")),
+        (_("Bericht"), _("Export-Symbol (Kasten mit Pfeil) oben im Board oder Rechtsklick aufs Board → „Bericht exportieren“: der aktuelle Stand als PDF (z. B. als Nachweis für Kunden) oder als CSV für Excel. Bei Entwicklungsprojekten enthält er auch die Traceability-Matrix (Karte ↔ Commits ↔ Verifikation ↔ Abnahme) und die Nachweise mit Prüfsumme. Bilder sind eingebettet.")),
     ]),
     (_("Agiles Arbeiten"), [
         (_("Das agile Manifest"), _("Manifest für Agile Softwareentwicklung\n\nWir erschließen bessere Wege, Software zu entwickeln, indem wir es selbst tun und anderen dabei helfen. Durch diese Tätigkeit haben wir diese Werte zu schätzen gelernt:\n\nIndividuen und Interaktionen mehr als Prozesse und Werkzeuge\nFunktionierende Software mehr als umfassende Dokumentation\nZusammenarbeit mit dem Kunden mehr als Vertragsverhandlung\nReagieren auf Veränderung mehr als das Befolgen eines Plans\n\nDas heißt, obwohl wir die Werte auf der rechten Seite wichtig finden, schätzen wir die Werte auf der linken Seite höher ein.\n\nKent Beck, Mike Beedle, Arie van Bennekum, Alistair Cockburn, Ward Cunningham, Martin Fowler, James Grenning, Jim Highsmith, Andrew Hunt, Ron Jeffries, Jon Kern, Brian Marick, Robert C. Martin, Steve Mellor, Ken Schwaber, Jeff Sutherland, Dave Thomas\n\n© 2001, the above authors – this declaration may be freely copied in any form, but only in its entirety through this notice.\n\nWortlaut und deutsche Übersetzung: agilemanifesto.org/iso/de/manifesto.html")),
@@ -770,9 +803,9 @@ def show_help(parent):
     dialog.set_content_height(760)
     page_widget = Adw.PreferencesPage(title=_("Hilfe"), icon_name="help-browser-symbolic")
     for section, entries in HELP:
-        group = Adw.PreferencesGroup(title=section)
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(section))
         for title, text in entries:
-            row = Adw.ExpanderRow(title=title)
+            row = Adw.ExpanderRow(use_markup=False, title=title)
             row.add_css_class("linotes-help-entry")  # css_classes= würde „expander“/„empty“ von libadwaita löschen
             label = Gtk.Label(label=text, wrap=True, xalign=0, selectable=True)
             label.set_margin_top(10)

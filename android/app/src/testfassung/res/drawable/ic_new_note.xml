@@ -1,0 +1,8 @@
+<!-- erzeugt von dem Werkzeug testfassung.py, nicht von Hand ändern -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group>
+        <clip-path android:pathData="M0,0H24V14.67H0Z" />
+        <path android:fillColor="#FFB87D00" android:pathData="M5,3h9l-2,2H5v14h14v-7l2,-2v9a2,2 0,0 1,-2 2H5a2,2 0,0 1,-2 -2V5a2,2 0,0 1,2 -2zM18.4,2.6a1.4,1.4 0,0 1,2 0l1,1a1.4,1.4 0,0 1,0 2L13,14l-3.5,1 1,-3.5z" />
+    </group>
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M0,15H24.0V23.5H0ZM2.40,16.05L6.24,16.05L6.24,17.33L4.96,17.33L4.96,22.45L3.68,22.45L3.68,17.33L2.40,17.33ZM7.52,16.05L11.36,16.05L11.36,17.33L8.80,17.33L8.80,18.61L10.72,18.61L10.72,19.89L8.80,19.89L8.80,21.17L11.36,21.17L11.36,22.45L7.52,22.45ZM12.64,16.05L16.48,16.05L16.48,17.33L13.92,17.33L13.92,18.61L16.48,18.61L16.48,22.45L12.64,22.45L12.64,21.17L15.20,21.17L15.20,19.89L12.64,19.89ZM17.76,16.05L21.60,16.05L21.60,17.33L20.32,17.33L20.32,22.45L19.04,22.45L19.04,17.33L17.76,17.33Z" />
+</vector>

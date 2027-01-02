@@ -11,7 +11,7 @@ Human Interface Guidelines (Tab Bars, Lists and Tables, Typography, Toolbars, Si
 - Erste Zeile einer Notiz ist der Titel (Stil „Titel“).
 - Checklisten: Kreis antippen = erledigt; optional „Abgehakte Objekte
   automatisch sortieren“ (nach unten); Tab / Shift+Tab rückt ein/aus.
-- Notizliste: Angeheftet oben, danach nach Änderungsdatum, gruppiert in
+- Notizliste: Angepinnt oben, danach nach Änderungsdatum, gruppiert in
   Heute / Gestern / Vorherige 7 Tage / Vorherige 30 Tage / Monate.
   Zeile: Titel (fett), Datum + erste Textzeile, Vorschaubild falls Bild.
   Listen- und Galeriedarstellung.
@@ -40,7 +40,7 @@ Human Interface Guidelines (Tab Bars, Lists and Tables, Typography, Toolbars, Si
 - Akzentfarbe wie Notizen: Gelb/Orange #E6A200 (dunkel #FFC940).
 - iOS/Android: große Titel, gruppierte Listen mit Einzug („inset grouped“),
   Tab-Leiste unten mit drei Bereichen: Notizen · Listen · Aufgaben
-  (Beschriftung + Symbol, immer sichtbar), Wischgesten zum Löschen/Anheften,
+  (Beschriftung + Symbol, immer sichtbar), Wischgesten zum Löschen/Anpinnen,
   17-pt-Grundschrift, Suchfeld oben in Listen.
 - Ubuntu: Seitenleiste | Notizliste | Editor wie Notizen auf dem Mac,
   einheitliche Titelleiste, Fensterknöpfe links (neutral wie bei Prevux).

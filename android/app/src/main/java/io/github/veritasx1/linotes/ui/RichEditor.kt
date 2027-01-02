@@ -1,6 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.i18n.trn
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -44,13 +45,16 @@ import java.io.ByteArrayInputStream
 
 private const val OBJECT = '￼'
 val LIST_TYPES = setOf("bullet", "dash", "number", "check")
+/** Android draws no paragraph style in an empty line at the very end, and counts its margin for the line above (card f401f49f): these get the
+ *  [PLACEHOLDER] there, as empty list items do everywhere. */
+private val HELD_AT_END = Hints.KINDS + setOf("code", "quote")
 
 /** An empty list item holds this invisible character: Android draws no marker for a line
  *  without characters, and a zero-length span at the end also indents the line above. */
 const val PLACEHOLDER = '\u200B'
 
 /** Web addresses that become tappable links (trailing punctuation is not part of the address). */
-// Web addresses, mail and phone links, and the way back into LiMail/LiCal (Zusammenspiel; Michelle 07.10., card 0cb30240).
+// Web addresses, mail and phone links, and the way back into LiMail/LiCal (Zusammenspiel; card 0cb30240).
 private val LINK = Regex("""(?:https?://|www\.|(?:mailto|tel):|(?:limail|lical|linotes)://)[^\s<>"']+[^\s<>"'.,;:!?)\]]""")
 
 /** How a web address looks: accent color, underlined. Not saved – found again on every change. */
@@ -78,7 +82,7 @@ class FootnoteSpan(val note: String, private val color: Int) : MetricAffectingSp
     }
 }
 
-class NoteLinkSpan(val noteId: String, private val color: Int) : android.text.style.CharacterStyle(), android.text.style.UpdateAppearance {
+class NoteLinkSpan(val noteId: String, private val color: Int, val heading: String? = null) : android.text.style.CharacterStyle(), android.text.style.UpdateAppearance {
     override fun updateDrawState(paint: TextPaint) {
         paint.color = color
         paint.isUnderlineText = true
@@ -102,6 +106,16 @@ class ParaSpan(
 
     override fun drawBackground(canvas: Canvas, paint: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int,
                                 text: CharSequence, start: Int, end: Int, lineNumber: Int) {
+        if (type in Hints.KINDS) {
+            // One box over all its lines, rounded only where it begins and ends; [chooseHeight] made the room around it.
+            val spanned = text as? Spanned ?: return
+            val opens = boxBegins && start == spanned.getSpanStart(this); val closes = boxEnds && end >= spanned.getSpanEnd(this)
+            val box = android.graphics.RectF(left.toFloat(), top + (if (opens) BOX_GAP * density else 0f), right.toFloat(), bottom - (if (closes) BOX_GAP * density else 0f))
+            val r = 10 * density; val up = if (opens) r else 0f; val down = if (closes) r else 0f
+            canvas.drawPath(android.graphics.Path().apply { addRoundRect(box, floatArrayOf(up, up, up, up, down, down, down, down), android.graphics.Path.Direction.CW) },
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Hints.ground(type, dark) })
+            return
+        }
         if (type != "code") return
         val saved = paint.color
         paint.color = (colors.label and 0x00FFFFFF) or 0x14000000
@@ -118,14 +132,28 @@ class ParaSpan(
     }
     /** Headings with content below: 0 not foldable, 1 open (⌄), 2 collapsed (›). */
     var fold = 0
+    /** Note boxes: whether this paragraph is the first and the last of its box. */
+    var boxBegins = false; var boxEnds = false
+    private val dark get() = android.graphics.Color.luminance(colors.label) > 0.5f
 
-    /** Headings get some air above them (not at the very top of the note). */
+    /** The room [chooseHeight] made above the line before, and how high that line is with it. */
+    private var room = 0; private var roomy = 0
+
+    /** Headings get some air above them (not at the very top of the note), boxes above and below. */
     override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
-        val extra = when (type) { "heading" -> 16; "subheading" -> 10; else -> return }
-        if (start == 0 || text !is Spanned || start != text.getSpanStart(this)) return
-        val add = (extra * density).toInt()
-        fm.ascent -= add
-        fm.top -= add
+        if (text !is Spanned) return
+        val box = type in Hints.KINDS
+        val first = start == text.getSpanStart(this)
+        // Android hands the height of a line on to the next one of the same paragraph – the room is for the first only (3c55460c).
+        if (!first && room > 0 && fm.ascent == roomy) { fm.ascent += room; fm.top += room }
+        room = 0
+        val above = when { box -> if (boxBegins) BOX_GAP + 7 else 0; start == 0 -> 0; type == "heading" -> 16; type == "subheading" -> 10; else -> 0 }
+        if (first && above > 0) {
+            room = (above * density).toInt()
+            fm.ascent -= room; fm.top -= room
+            roomy = fm.ascent
+        }
+        if (box && boxEnds && end >= text.getSpanEnd(this)) ((BOX_GAP + 7) * density).toInt().let { fm.descent += it; fm.bottom += it }
     }
 
     private fun apply(paint: TextPaint) {
@@ -143,6 +171,7 @@ class ParaSpan(
     override fun updateDrawState(paint: TextPaint) = apply(paint)
 
     override fun getLeadingMargin(first: Boolean): Int = when {
+        type in Hints.KINDS -> (BOX_MARGIN * density).toInt()
         fold != 0 -> (20 * density).toInt()
         type in LIST_TYPES -> ((30 + 24 * level) * density).toInt()
         type == "quote" -> (16 * density).toInt()
@@ -162,6 +191,9 @@ class ParaSpan(
         val saved = paint.color
         val style = paint.style
         val middle = (top + baseline) / 2f + density
+        // The middle of the letters: the first line of a box has room above it.
+        val letters = baseline - 6f * density
+        if (type in Hints.KINDS && boxBegins) Hints.draw(canvas, type, x + 17 * density, letters, 9 * density, dark)
         when (type) {
             "check" -> {
                 val radius = 9.5f * density
@@ -210,8 +242,9 @@ class ParaSpan(
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2f * density
             paint.strokeCap = Paint.Cap.ROUND
-            val cx = x + 8 * density
-            val cy = (top + bottom) / 2f
+            val cx = x + (if (type in Hints.KINDS) 36 else 8) * density
+            val cy = if (type in Hints.KINDS) letters else (top + bottom) / 2f
+            if (type in Hints.KINDS) paint.color = Hints.color(type, dark)
             val path = android.graphics.Path().apply {
                 if (fold == 2) { moveTo(cx - 2.5f * density, cy - 5 * density); lineTo(cx + 2.5f * density, cy); lineTo(cx - 2.5f * density, cy + 5 * density) }
                 else { moveTo(cx - 5 * density, cy - 2.5f * density); lineTo(cx, cy + 2.5f * density); lineTo(cx + 5 * density, cy - 2.5f * density) }
@@ -236,6 +269,17 @@ val HIGHLIGHTS = linkedMapOf(
     "h" to 0xFFD83D, "h:orange" to 0xFF9F0A, "h:pink" to 0xFF70A8,
     "h:purple" to 0xBF7AF0, "h:mint" to 0x4CD9C0, "h:blue" to 0x5AC8FA,
 )
+
+/** Where an attachment's name and details stand on its card, and how high it is: 76 dp; with large text (card c460d63e) as
+ *  much more as both lines need – they lay one over the other. */
+internal class CardLines(titlePaint: Paint, detailsPaint: Paint, density: Float) {
+    private val apart = maxOf(20 * density, titlePaint.fontMetrics.descent - detailsPaint.fontMetrics.ascent)
+    private val above = 3 * density + (apart - 20 * density) / 2
+    val height = maxOf(76 * density, 2 * (above - titlePaint.fontMetrics.ascent) + 16 * density)
+    /** The baselines. */
+    val title = height / 2 - above
+    val details = title + apart
+}
 
 /** A divider: an object character on a line of its own, drawn as a thin line across the editor. */
 class DividerSpan(private val density: Float, private val color: Int, private val width: () -> Int) : android.text.style.ReplacementSpan() {
@@ -278,15 +322,23 @@ class FixedSpaceSpan : android.text.style.ReplacementSpan() {
     override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {}
 }
 
-class FoldSpan(val hidden: List<JSONObject>)
+class FoldSpan(val hidden: List<JSONObject>) { var opens = false }
 
-private val FOLDABLE = mapOf("heading" to 1, "subheading" to 2)
+/** Room above and below a note box, and beside its text for the sign and the chevron (dp). */
+private const val BOX_GAP = 4
+private const val BOX_MARGIN = 48
+
+private val FOLDABLE = mapOf("heading" to 1, "subheading" to 2) + Hints.KINDS.associateWith { 9 }
 private val RANKS = mapOf("title" to 0, "heading" to 1, "subheading" to 2)
+
+/** Is the section of this heading hidden? Never without words in the heading: nobody would see that there is something (card 5778ce09). */
+fun isFolded(block: JSONObject) = block.optString("t") in FOLDABLE && block.optBoolean("z") && block.optString("x").isNotBlank()
 
 /** Index of the last block in the section of the heading at [index] (index itself if empty).
  *  Trailing empty lines stay outside, as on Ubuntu. */
 fun sectionEnd(types: List<String>, texts: List<String>, index: Int): Int {
     val rank = FOLDABLE[types[index]] ?: return index
+    if (types[index] in Hints.KINDS) return if (Hints.begins(types, index)) Hints.end(types, index) else index
     var last = index
     for (other in index + 1 until types.size) {
         val otherRank = RANKS[types[other]]
@@ -313,7 +365,7 @@ class FileBlockSpan(val block: JSONObject, drawable: Drawable) : ImageSpan(drawa
 fun fileDetails(block: JSONObject): String {
     val size = block.optLong("b")
     val amount = when {
-        size >= 1024 * 1024 -> String.format(java.util.Locale.GERMANY, "%.1f MB", size / 1024.0 / 1024.0)
+        size >= 1024 * 1024 -> oneDecimal(size / 1024.0 / 1024.0, "MB")
         size >= 1024 -> "${Math.round(size / 1024.0)} KB"
         else -> tr("{size} Bytes", "size" to size)
     }
@@ -371,9 +423,21 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
     private var busy = false
     private var enterAt = -1
     private var enterStyle: ParaSpan? = null
+    /** Typing into the empty last line: its own style – Android draws the one of the line above over what is typed there. */
+    private var lastLineStyle: ParaSpan? = null
     private var deletedBreakAt = -1
     private var deletedPlaceholderAt = -1
     private var deletedBreakStyle: ParaSpan? = null
+    /** The section hidden under the heading behind the deleted line break. */
+    private var deletedBreakFold: FoldSpan? = null
+    /** The line break was chosen (not backspace): the lines are joined, also those of a list. */
+    private var deletedBreakChosen = false
+    /** The styles of lines that are about to be joined to the line above or deleted, see [stylesGoing]. */
+    private var goingStyles: List<ParaSpan> = emptyList()
+    /** The style of the line right behind what is deleted, if that line stays a line of its own. */
+    private var stayingStyle: ParaSpan? = null
+    /** The style of the line whose whole text is replaced. */
+    private var replacedStyle: ParaSpan? = null
     var pendingInline: MutableSet<String>? = null
     var onEdited: (() -> Unit)? = null
     var onStyleChanged: (() -> Unit)? = null
@@ -384,7 +448,8 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
     var noteTitle: (String) -> String? = { null }
     /** ">>" was typed: the screen offers notes to link to. */
     var onLinkRequested: (() -> Unit)? = null
-    var onOpenNote: ((String) -> Unit)? = null
+    var onOpenNote: ((String, String?) -> Unit)? = null
+    var onOpenLink: ((String) -> Unit)? = null
     var onOpenFile: ((JSONObject) -> Unit)? = null
     /** A picture was tapped: the screen shows it in the quick look (900036dc). */
     var onOpenImage: ((String) -> Unit)? = null
@@ -397,6 +462,21 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
     var loadWaveform: ((String, (FloatArray?) -> Unit) -> Unit)? = null
     private val waveforms = HashMap<String, FloatArray>()
     private val waveformsAsked = HashSet<String>()
+    /** Lengths read from sounds whose block has none (attached by an older version). Only shown, the note is not changed for it. */
+    private val lengths = HashMap<String, Double>()
+
+    fun showLength(fileId: String, seconds: Double) {
+        lengths[fileId] = seconds
+        post { showAudio(fileId, audioViews[fileId]) }
+    }
+
+    /** The time on the card of a recording: what is left while it plays, else its length; nothing while that is unknown. */
+    internal fun audioTime(block: JSONObject): String {
+        val view = audioViews[block.optString("f")]
+        if (view != null) return AudioNotes.durationText(maxOf(0L, view.length - view.position) / 1000.0)
+        val length = block.optDouble("d", 0.0).takeIf { it > 0 } ?: lengths[block.optString("f")] ?: return ""
+        return AudioNotes.durationText(length)
+    }
     private var objectTouch: Any? = null
     private var downX = 0f
     private var downY = 0f
@@ -437,7 +517,10 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 if (busy) return
                 enterAt = -1
                 deletedBreakAt = -1
+                deletedBreakFold = null
                 deletedPlaceholderAt = -1
+                lastLineStyle = if (after > 0 && count == 0 && start > 0 && start == s.length && s[start - 1] == '\n') paraAt(s as Spanned, start) else null
+                stylesBefore(s as Spanned, start, start + count, after)
                 if (count == 1 && after == 0 && s[start] == PLACEHOLDER) {
                     // Backspace on an empty list item: remove the marker (like Notes).
                     deletedPlaceholderAt = start
@@ -447,6 +530,8 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                     // A line break is about to be deleted (backspace at a paragraph start).
                     deletedBreakAt = start
                     deletedBreakStyle = paraAt(s as Spanned, start + 1)
+                    deletedBreakFold = foldAt(s, start + 1)
+                    deletedBreakChosen = selectionStart != selectionEnd
                 }
             }
 
@@ -454,12 +539,14 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 if (busy) return
                 insertStart = start
                 insertCount = count
+                // What is put in ends with a line break: the line behind it goes on by itself.
+                if (count > 0 && s[start + count - 1] != '\n') stayingStyle = null
                 // Enter – also when the keyboard commits the word being typed
                 // together with the line break in one edit.
                 val inserted = s.subSequence(start, start + count)
                 if (count > before && inserted.count { it == '\n' } == 1) {
                     enterAt = start + inserted.indexOf('\n')
-                    enterStyle = paraAt(s as Spanned, enterAt)
+                    enterStyle = lastLineStyle?.takeIf { enterAt == start } ?: paraAt(s as Spanned, enterAt)
                 }
             }
 
@@ -476,6 +563,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 }
                 checkLinkLines(s, insertStart, insertCount)
                 onEdited?.invoke()
+                if (s.getSpans(0, s.length, FoldSpan::class.java).isNotEmpty()) later { openStrayFolds() }
             }
         })
         setOnTouchListener { _, event -> handleTouch(event) }
@@ -583,8 +671,30 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
     private fun makeSpan(type: String, level: Int = 0, checked: Boolean = false) =
         ParaSpan(type, if (type in LIST_TYPES) level.coerceIn(0, MAX_INDENT) else 0, checked && type == "check", density, colors)
 
+    /** The lines that end with this edit – joined to the line above, or deleted as a whole – take their styles along. Android would move
+     *  the styles on to the next line, which then became a heading, for example (card 5778ce09). */
+    private fun stylesBefore(text: Spanned, from: Int, to: Int, inserted: Int) {
+        goingStyles = emptyList(); stayingStyle = null; replacedStyle = null
+        if (to <= from || '\n' !in text.substring(from, to)) return
+        val wholeEnd = text[to - 1] == '\n'
+        // Whole lines deleted: the line behind them stays itself. (Below the title: whatever comes first is the title.)
+        val whole = inserted == 0 && from > 0 && text[from - 1] == '\n' && wholeEnd
+        val first = if (whole) from else from + 1
+        if (whole || (wholeEnd && inserted > 0)) stayingStyle = spanStartingAt(text, to)?.takeIf { text.getSpanStart(it) == to }
+        if (wholeEnd && inserted > 0) replacedStyle = spanStartingAt(text, from)?.takeIf { text.getSpanStart(it) == from }
+        goingStyles = text.getSpans(from, (to + 1).coerceAtMost(text.length), ParaSpan::class.java).filter { text.getSpanStart(it) in first..to }
+    }
+
     /** One ParaSpan per paragraph; applies the Enter/Backspace rules of Notes. */
     private fun handleEdit(text: Editable, insertStart: Int, insertCount: Int) {
+        goingStyles.forEach { text.removeSpan(it) }
+        goingStyles = emptyList()
+        fun again(at: Int, old: ParaSpan) = setPara(text, at, makeSpan(old.type, old.level, old.checked).also { it.align = old.align; it.lang = old.lang })
+        stayingStyle?.let { again(insertStart + insertCount, it) }
+        replacedStyle?.let { again(insertStart, it) }
+        stayingStyle = null; replacedStyle = null
+        lastLineStyle?.let { again(insertStart, it) }
+        lastLineStyle = null
         if (deletedPlaceholderAt >= 0) {
             val style = deletedBreakStyle
             val paragraphStart = text.lastIndexOf('\n', deletedPlaceholderAt - 1).let { if (it < 0) 0 else it + 1 }
@@ -593,12 +703,19 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 normalize(text)
                 return
             }
+            if (style != null && style.type in HELD_AT_END && paragraphStart == text.length) {
+                // The empty last line: a box or a quote goes, an empty code line is deleted.
+                if (style.type == "code" && paragraphStart > 0) text.delete(paragraphStart - 1, paragraphStart)
+                else setPara(text, paragraphStart, makeSpan("body").also { it.align = style.align })
+                normalize(text)
+                return
+            }
         }
         // Enter on a collapsed heading opens the section first (like Apple), then adds the line.
         if (enterAt >= 0 && enterStyle?.type in FOLDABLE) {
             val headingStart = text.lastIndexOf('\n', enterAt - 1).let { if (it < 0) 0 else it + 1 }
             if (foldAt(text, headingStart) != null) {
-                text.delete(enterAt, enterAt + 1)
+                takeEnterBack(text)
                 normalize(text)
                 post {
                     toggleFold(headingStart)
@@ -616,24 +733,38 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
             if ((style == null || style.type == "body") && content.trim() in setOf("---", "—-", "–-", "—", "___")) {
                 // "---" and Enter becomes a divider (keyboards may turn "--" into a dash).
                 text.replace(paragraphStart, enterAt, OBJECT.toString())
+                enterAt = paragraphStart + 1
                 text.setSpan(dividerSpan(), paragraphStart, paragraphStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 setSelection((paragraphStart + 2).coerceAtMost(text.length))
                 normalize(text)
                 return
             }
-            if (style != null && style.type == "code" && content.isBlank()) {
-                // An empty code line ends the code block (like an empty list item ends a list).
-                text.delete(enterAt, enterAt + 1)
+            if (style != null && (style.type == "code" || style.type in Hints.KINDS) && content.isBlank()) {
+                // An empty code line ends the code block (like an empty list item ends a list), an empty line in a note box the box.
+                takeEnterBack(text)
                 setPara(text, paragraphStart, makeSpan("body"))
                 normalize(text)
                 return
             }
             if (style != null && style.type in LIST_TYPES && content.isBlank()) {
-                text.delete(enterAt, enterAt + 1)
+                takeEnterBack(text)
                 setPara(text, paragraphStart, if (style.level > 0) makeSpan(style.type, style.level - 1) else makeSpan("body"))
                 normalize(text)
                 return
             }
+        }
+        // Backspace at the start of a collapsed heading only opens its section; the heading stays a line of its own (card 5778ce09).
+        val hidden = deletedBreakFold; val folded = deletedBreakStyle
+        if (deletedBreakAt >= 0 && hidden != null && folded != null) {
+            val start = deletedBreakAt + 1
+            text.insert(deletedBreakAt, "\n")
+            setPara(text, start, makeSpan(folded.type).also { it.align = folded.align })
+            text.removeSpan(hidden)
+            text.setSpan(hidden, start, paragraphEnd(text, start), Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            normalize(text)
+            setSelection(start)
+            later { toggleFold(start); setSelection(start.coerceAtMost(this.text?.length ?: 0)) }
+            return
         }
         // Backspace right after a divider removes the divider; after a photo it does nothing –
         // text joined into an object line would get lost.
@@ -646,16 +777,20 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
             } else {
                 setSelection(deletedBreakAt + 1)
             }
+            deletedBreakStyle?.let { old ->
+                val start = if (divider) deletedBreakAt - 1 else deletedBreakAt + 1
+                setPara(text, start, makeSpan(old.type, old.level, old.checked).also { it.align = old.align; it.lang = old.lang })
+            }
             normalize(text)
             return
         }
         // Backspace at the start of a list item removes the marker first.
-        if (deletedBreakAt >= 0) {
+        if (deletedBreakAt >= 0 && !deletedBreakChosen) {
             val style = deletedBreakStyle
-            if (style != null && (style.type in LIST_TYPES || style.type == "quote")) {
+            if (style != null && (style.type in LIST_TYPES || style.type == "quote" || style.type in Hints.KINDS)) {
                 text.insert(deletedBreakAt, "\n")
                 setSelection(deletedBreakAt + 1)
-                setPara(text, deletedBreakAt + 1, if (style.level > 0) makeSpan(style.type, style.level - 1) else makeSpan("body"))
+                setPara(text, deletedBreakAt + 1, (if (style.level > 0) makeSpan(style.type, style.level - 1) else makeSpan("body")).also { it.align = style.align })
                 normalize(text)
                 return
             }
@@ -705,8 +840,17 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         normalize(text)
     }
 
+    /** The line break just typed goes again: no line was made, the one below stays what it is (card b078c9e1). */
+    private fun takeEnterBack(text: Editable) {
+        text.delete(enterAt, enterAt + 1)
+        enterAt = -1
+    }
+
     private fun setPara(text: Editable, paragraphStart: Int, span: ParaSpan) {
         spanStartingAt(text, paragraphStart)?.let { old ->
+            val above = text.getSpanStart(old)
+            // The style of the line above, drawn over this one while the line break was gone: it keeps its own line (card 5778ce09).
+            if (above < paragraphStart) { text.setSpan(old, above, paragraphStart, Spanned.SPAN_PARAGRAPH); return@let }
             if (span.align == null) span.align = old.align
             if (span.lang == null && span.type == "code") span.lang = old.lang
             text.removeSpan(old)
@@ -756,7 +900,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
             val end = paragraphEnd(text, start)
             val content = text.substring(start, end)
             val bare = content.replace(PLACEHOLDER.toString(), "")
-            if (styles[index].type in LIST_TYPES && bare.isEmpty()) {
+            if (bare.isEmpty() && (styles[index].type in LIST_TYPES || styles[index].type in HELD_AT_END && index == starts.lastIndex && index > 0)) {
                 if (content.isEmpty()) {
                     val cursorHere = selectionStart == start
                     text.insert(start, PLACEHOLDER.toString())
@@ -779,11 +923,13 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         val texts = fixedStarts.map { text.substring(it, paragraphEnd(text, it)).replace(PLACEHOLDER.toString(), "") }
         fixedStarts.forEachIndexed { index, start ->
             styles[index].fold = when {
-                styles[index].type !in FOLDABLE -> 0
+                styles[index].type !in FOLDABLE || texts[index].isBlank() -> 0
                 foldAt(text, start) != null -> 2
                 sectionEnd(types, texts, index) > index -> 1
                 else -> 0
             }
+            styles[index].boxBegins = Hints.begins(types, index)
+            styles[index].boxEnds = types[index] in Hints.KINDS && Hints.end(types, index) == index
         }
         for (old in text.getSpans(0, text.length, ParaSpan::class.java)) text.removeSpan(old)
         var number = 0
@@ -838,14 +984,21 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         val text = text ?: return
         val paragraphs = selectedParagraphs()
         val allSame = paragraphs.all { paraAt(text, it)?.type == type }
-        val target = if (type in LIST_TYPES && allSame) "body" else type
+        val target = if ((type in LIST_TYPES || type in Hints.KINDS) && allSame) "body" else type
         busy = true
         for (start in paragraphs) {
             val old = paraAt(text, start)
+            // A collapsed box is one thing: what is hidden in it changes along.
+            if (old != null && old.type in Hints.KINDS && (target in Hints.KINDS || target == "body")) foldAt(text, start)?.let { fold ->
+                val from = text.getSpanStart(fold); val to = text.getSpanEnd(fold)
+                text.removeSpan(fold)
+                text.setSpan(FoldSpan(fold.hidden.map { JSONObject(it.toString()).apply { if (optString("t") == old.type) put("t", target) } }), from, to, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            }
             setPara(text, start, makeSpan(target, if (target in LIST_TYPES) old?.level ?: 0 else 0, false))
         }
         normalize(text)
         busy = false
+        openStrayFolds()
         onEdited?.invoke()
         onStyleChanged?.invoke()
     }
@@ -990,7 +1143,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
 
     /** Replace ">>" (and what was typed after it) with a link to the note, or just
      *  forget the pending ">>" when [noteId] is null. */
-    fun finishLink(noteId: String?, title: String?) {
+    fun finishLink(noteId: String?, title: String?, heading: String? = null) {
         val text = text ?: return
         val start = linkStart
         val query = pendingLinkQuery()
@@ -998,10 +1151,10 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         if (noteId == null || title == null || start < 0) return
         val mention = linkKind == "mention"
         val end = start + (if (mention) 1 else 2) + (query?.length ?: 0)
-        val shown = if (mention) "@$title" else title
+        val shown = if (mention) "@$title" else io.github.veritasx1.linotes.data.Model.linkText(title, heading)
         busy = true
         text.replace(start, end, shown)
-        text.setSpan(if (mention) MentionSpan(noteId.toInt(), colors.accentText) else NoteLinkSpan(noteId, colors.accentText),
+        text.setSpan(if (mention) MentionSpan(noteId.toInt(), colors.accentText) else NoteLinkSpan(noteId, colors.accentText, heading),
             start, start + shown.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         val after = start + shown.length
         if (after < text.length && text[after] == ' ') setSelection(after + 1)
@@ -1022,19 +1175,14 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
             ?.let { onFootnote?.invoke(it); return true }
         text.getSpans(offset, offset, NoteLinkSpan::class.java).firstOrNull {
             offset in text.getSpanStart(it) until text.getSpanEnd(it)
-        }?.let { onOpenNote?.invoke(it.noteId); return true }
+        }?.let { onOpenNote?.invoke(it.noteId, it.heading); return true }
         val link = text.getSpans(offset, offset, LinkSpan::class.java).firstOrNull() ?: return false
         val start = text.getSpanStart(link)
         val end = text.getSpanEnd(link)
         if (offset !in start until end) return false
-        val address = text.substring(start, end).let { if (it.startsWith("www.")) "https://$it" else it }
-        return try {
-            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(address))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        } catch (error: android.content.ActivityNotFoundException) {
-            false
-        }
+        val open = onOpenLink ?: return false
+        open(text.substring(start, end))
+        return true
     }
 
     /** The picture or file card under the finger (and where it is drawn, in text coordinates). */
@@ -1109,7 +1257,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         val line = layout.getLineForVertical(y)
         val offset = layout.getLineStart(line)
         val span = paraAt(text, offset) ?: return false
-        if (span.fold != 0 && event.x <= totalPaddingLeft + 24 * density) {
+        if (span.fold != 0 && event.x <= totalPaddingLeft + (if (span.type in Hints.KINDS) BOX_MARGIN else 24) * density) {
             val start = text.lastIndexOf('\n', (offset - 1).coerceAtLeast(0)).let { if (offset == 0 || it < 0) 0 else it + 1 }
             if (layout.getLineForOffset(start) == line) {
                 toggleFold(start)
@@ -1261,7 +1409,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 val block = all[index]
                 list.add(block)
                 origins.add(index)
-                if (block.optString("t") in FOLDABLE && block.optBoolean("z")) {
+                if (isFolded(block)) {
                     val end = sectionEnd(types, texts, index)
                     if (end > index) folds[list.lastIndex] = all.subList(index + 1, end + 1).toList()
                     index = end + 1
@@ -1299,6 +1447,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 val fresh = io.github.veritasx1.linotes.data.Model.refreshNoteLinks(block, noteTitle, userName)
                 val text = fresh.optString("x")
                 builder.append(text)
+                if (text.isEmpty() && index > 0 && index == list.size - 1 && (type in LIST_TYPES || type in HELD_AT_END)) builder.append(PLACEHOLDER)
                 val spans = fresh.optJSONArray("s") ?: JSONArray()
                 for (spanIndex in 0 until spans.length()) {
                     val item = spans.optJSONArray(spanIndex) ?: continue
@@ -1311,7 +1460,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                     val to = (start + item.optInt(1)).coerceIn(from, start + text.length)
                     if (to <= from) continue
                     if (footnote != null) builder.setSpan(FootnoteSpan(footnote, colors.accentText), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    else if (target != null) builder.setSpan(NoteLinkSpan(target, colors.accentText), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    else if (target != null) builder.setSpan(NoteLinkSpan(target, colors.accentText, io.github.veritasx1.linotes.data.Model.headingOf(spans, item.optInt(0), item.optInt(1))), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     else if (person != null) builder.setSpan(MentionSpan(person, colors.accentText), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     else builder.setSpan(inlineSpan(name), from, to, Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
                 }
@@ -1338,7 +1487,9 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         val types = list.map { it.optString("t", "body") }
         val texts = list.map { it.optString("x") }
         paragraphs.forEachIndexed { index, (span, _, _) ->
-            if (span.fold == 0 && span.type in FOLDABLE && sectionEnd(types, texts, index) > index) span.fold = 1
+            if (span.fold == 0 && span.type in FOLDABLE && texts[index].isNotBlank() && sectionEnd(types, texts, index) > index) span.fold = 1
+            span.boxBegins = Hints.begins(types, index)
+            span.boxEnds = types[index] in Hints.KINDS && Hints.end(types, index) == index
         }
         for ((span, start, end) in paragraphs) builder.setSpan(span, start, end, Spanned.SPAN_PARAGRAPH)
         for ((span, start, end) in foldSpans) builder.setSpan(span, start, end, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
@@ -1365,28 +1516,38 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         }
     }
 
+    /** The other way round, as of the last [toBlocks]: which block each line has become. */
+    private val blockOfLine = mutableListOf<Int>()
+
     fun toBlocks(): List<JSONObject> {
         val text = text ?: return emptyList()
         val result = mutableListOf<JSONObject>()
+        blockOfLine.clear()
         for (start in paragraphStarts(text)) {
             val end = paragraphEnd(text, start)
             // Text that ended up next to a divider or photo is kept as a line of its own.
             val extra = text.substring(start, end).replace(OBJECT.toString(), "").replace(PLACEHOLDER.toString(), "")
+            val (before, folds) = foldsAt(text, start).partition { fromLineBefore(text, it, start) }
+            before.forEach { result.addAll(it.hidden) }
+            blockOfLine.add(result.size)
             val file = text.getSpans(start, end, FileBlockSpan::class.java).firstOrNull()
             if (file != null) {
                 result.add(JSONObject(file.block.toString()))
                 if (extra.isNotBlank()) result.add(JSONObject().put("t", "body").put("x", extra))
+                folds.forEach { result.addAll(it.hidden) }
                 continue
             }
             if (text.getSpans(start, end, DividerSpan::class.java).isNotEmpty()) {
                 result.add(JSONObject().put("t", "divider"))
                 if (extra.isNotBlank()) result.add(JSONObject().put("t", "body").put("x", extra))
+                folds.forEach { result.addAll(it.hidden) }
                 continue
             }
             val image = text.getSpans(start, end, ImageBlockSpan::class.java).firstOrNull()
             if (image != null) {
                 result.add(JSONObject().put("t", "image").put("f", image.fileId))
                 if (extra.isNotBlank()) result.add(JSONObject().put("t", "body").put("x", extra))
+                folds.forEach { result.addAll(it.hidden) }
                 continue
             }
             val span = paraAt(text, start)
@@ -1396,7 +1557,6 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
             if (span?.type == "check") block.put("c", span.checked)
             span?.align?.let { block.put("a", it) }
             if (span?.type == "code") span.lang?.let { block.put("lang", it) }
-            val fold = foldAt(text, start)?.takeIf { span?.type in FOLDABLE }
             val spans = JSONArray()
             for (name in INLINE) {
                 var index = start
@@ -1424,13 +1584,13 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 val from = text.getSpanStart(link).coerceAtLeast(start)
                 val to = text.getSpanEnd(link).coerceAtMost(end)
                 if (to > from) spans.put(JSONArray().put(from - start).put(to - start).put(io.github.veritasx1.linotes.data.Model.NOTE_LINK + link.noteId))
+                if (to > from) link.heading?.let { spans.put(JSONArray().put(from - start).put(to - start).put(io.github.veritasx1.linotes.data.Model.HEADING_LINK + it)) }
             }
             if (spans.length() > 0) block.put("s", spans)
             result.add(block)
-            if (fold != null) {
-                block.put("z", true)
-                result.addAll(fold.hidden)
-            }
+            // Only a heading keeps one section collapsed; whatever else is hidden here must not get lost.
+            if (folds.size == 1 && !folds[0].opens) { block.put("z", true); if (!isFolded(block)) block.remove("z") }
+            folds.forEach { result.addAll(it.hidden) }
         }
         while (result.size > 1 && result.last().optString("t") == "body" && result.last().optString("x").isEmpty()) {
             result.removeAt(result.size - 1)
@@ -1454,24 +1614,99 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
 
     // --- collapsible sections ----------------------------------
 
-    private fun foldAt(text: Spanned, paragraphStart: Int): FoldSpan? {
+    /** Right after this edit. View.post() would wait for as long as the editor is not on the screen. */
+    private fun later(what: () -> Unit) { android.os.Handler(android.os.Looper.getMainLooper()).post(what) }
+
+    private fun foldAt(text: Spanned, paragraphStart: Int): FoldSpan? = foldsAt(text, paragraphStart).firstOrNull { !fromLineBefore(text, it, paragraphStart) }
+
+    private fun foldsAt(text: Spanned, paragraphStart: Int): List<FoldSpan> {
         val end = paragraphEnd(text, paragraphStart)
-        return text.getSpans(paragraphStart, end, FoldSpan::class.java).firstOrNull { text.getSpanStart(it) in paragraphStart..end }
+        return text.getSpans(paragraphStart, end, FoldSpan::class.java).filter { text.getSpanStart(it) in paragraphStart..end }.sortedBy { text.getSpanStart(it) }
     }
 
-    /** Collapse or expand the section of the heading starting at [paragraphStart] (like Apple). */
-    fun toggleFold(paragraphStart: Int) {
+    /** The whole line of the collapsed heading was deleted: its section is left at the beginning of the next line. */
+    private fun fromLineBefore(text: Spanned, fold: FoldSpan, paragraphStart: Int) =
+        text.getSpanStart(fold) == paragraphStart && text.getSpanEnd(fold) == paragraphStart && paragraphEnd(text, paragraphStart) > paragraphStart
+
+    /** A section must never vanish with its heading: turned into text, joined to the line above, emptied or deleted, it opens.
+     *  So does one that got another line below it – joined, or the next heading is none any more (card c8d4b53b): that line is seen
+     *  now and would vanish the next time the note is opened. */
+    private fun openStrayFolds() {
         val text = text ?: return
-        val index = paragraphStarts(text).indexOf(paragraphStart).takeIf { it >= 0 } ?: return
+        val starts = paragraphStarts(text)
+        val texts = starts.map { text.substring(it, paragraphEnd(text, it)).replace(PLACEHOLDER.toString(), "") }
+        val types = starts.map { paraAt(text, it)?.type ?: "body" }
+        var stray = false
+        starts.forEachIndexed { line, start ->
+            val folds = foldsAt(text, start)
+            if (folds.isEmpty()) return@forEachIndexed
+            if (folds.size > 1 || fromLineBefore(text, folds[0], start) || types[line] !in FOLDABLE || texts[line].isBlank()) stray = true
+            else if (sectionEnd(types, texts, line) > line) { folds[0].opens = true; stray = true }
+        }
+        if (!stray) return
+        // What opens above the cursor moves it down: it stays in its line.
+        val line = starts.indexOfLast { it <= selectionStart }.coerceAtLeast(0)
+        val within = selectionStart - starts[line]
+        val blocks = toBlocks(); val block = blockOfLine.getOrNull(line)
+        load(blocks)
+        val now = this.text ?: return
+        val start = lineBlocks.indexOf(block).takeIf { it >= 0 }?.let { paragraphStarts(now).getOrNull(it) } ?: now.length
+        setSelection((start + within).coerceIn(start, paragraphEnd(now, start)))
+    }
+
+    /** Where the headings (and note boxes) begin that are to be seen, in order: headings inside collapsed sections are not in the text. */
+    private fun headingStarts(text: Spanned): List<Int> =
+        paragraphStarts(text).filter { start ->
+            paraAt(text, start)?.let { it.type in RANKS || it.boxBegins } == true && text.getSpans(start, paragraphEnd(text, start), android.text.style.ReplacementSpan::class.java)
+                .none { it is FileBlockSpan || it is ImageBlockSpan || it is DividerSpan }
+        }
+
+    /** The places in [blocks] of the headings that are to be seen, in the order of [headingStarts]. */
+    private fun visibleHeadings(blocks: List<JSONObject>): List<Int> {
+        val types = blocks.map { it.optString("t", "body") }
+        val texts = blocks.map { it.optString("x") }
+        val result = mutableListOf<Int>()
+        var index = 0
+        while (index < blocks.size) {
+            if (types[index] in RANKS || Hints.begins(types, index)) result.add(index)
+            index = (if (isFolded(blocks[index])) sectionEnd(types, texts, index) else index) + 1
+        }
+        return result
+    }
+
+    /** Collapse or expand the section of the heading, or the note box, starting at [paragraphStart] (like Apple). */
+    fun toggleFold(paragraphStart: Int) {
+        val number = headingStarts(text ?: return).indexOf(paragraphStart).takeIf { it >= 0 } ?: return
         val blocks = toBlocks().toMutableList()
-        if (index >= blocks.size) return
+        val index = visibleHeadings(blocks).getOrNull(number) ?: return
         val heading = JSONObject(blocks[index].toString())
         if (heading.optBoolean("z")) heading.remove("z") else heading.put("z", true)
         blocks[index] = heading
         load(blocks)
-        val start = paragraphStarts(this.text ?: return).getOrNull(index) ?: return
+        val start = headingStarts(this.text ?: return).getOrNull(number) ?: return
         setSelection(paragraphEnd(this.text!!, start))
         onEdited?.invoke()
+    }
+
+    /** The headings of the note, also those in collapsed sections: (place among the blocks, 0 title … 2 subheading, text). */
+    fun outline(): List<Triple<Int, Int, String>> = toBlocks().mapIndexedNotNull { index, block ->
+        RANKS[block.optString("t")]?.let { rank -> block.optString("x").trim().takeIf { it.isNotEmpty() }?.let { Triple(index, rank, it) } }
+    }
+
+    /** Put the cursor at the heading [place] of [outline] and open the collapsed sections around it → where it begins in the text. */
+    fun showHeading(place: Int): Int? {
+        val blocks = toBlocks().toMutableList()
+        val types = blocks.map { it.optString("t", "body") }
+        val texts = blocks.map { it.optString("x") }
+        val around = (0 until place.coerceAtMost(blocks.size)).filter { isFolded(blocks[it]) && sectionEnd(types, texts, it) >= place }
+        if (around.isNotEmpty()) {
+            for (index in around) blocks[index] = JSONObject(blocks[index].toString()).apply { remove("z") }
+            load(blocks)
+            onEdited?.invoke()
+        }
+        val start = headingStarts(text ?: return null).getOrNull(visibleHeadings(blocks).indexOf(place)) ?: return null
+        setSelection(start)
+        return start
     }
 
     // --- dividers ----------------------------------------------
@@ -1590,7 +1825,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         }
         if (rows.size > shown.size) {
             val more = TextPaint(cell).apply { color = colors.secondary }
-            canvas.drawText(tr("… {count} weitere Zeilen", "count" to (rows.size - shown.size)), 6 * density, height - rowHeight / 2f + cell.textSize / 3f, more)
+            canvas.drawText(trn("… {n} weitere Zeile", "… {n} weitere Zeilen", rows.size - shown.size), 6 * density, height - rowHeight / 2f + cell.textSize / 3f, more)
         }
         return BitmapDrawable(resources, bitmap).apply { setBounds(0, 0, width, height) }
     }
@@ -1620,7 +1855,10 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
     private fun fileCard(block: JSONObject, preview: Bitmap?): Drawable {
         if (AudioNotes.isAudio(block)) return audioCard(block, audioViews[block.optString("f")])
         val width = (width - totalPaddingLeft - totalPaddingRight).takeIf { it > 0 }?.coerceAtMost((420 * density).toInt()) ?: (320 * density).toInt()
-        val height = (76 * density).toInt()
+        val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.label; textSize = 16 * resources.displayMetrics.scaledDensity; typeface = Typeface.DEFAULT_BOLD }
+        val sub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.secondary; textSize = 13 * resources.displayMetrics.scaledDensity }
+        val lines = CardLines(title, sub, density)
+        val height = lines.height.toInt()
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val radius = 10 * density
@@ -1628,7 +1866,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         canvas.drawRoundRect(box, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (colors.label and 0x00FFFFFF) or 0x10000000 })
         canvas.drawRoundRect(box, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = density; color = (colors.label and 0x00FFFFFF) or 0x26000000 })
-        val iconBox = android.graphics.RectF(12 * density, 10 * density, 56 * density, height - 10 * density)
+        val iconBox = android.graphics.RectF(12 * density, height / 2f - 28 * density, 56 * density, height / 2f + 28 * density)
         val link = block.optString("t") == "link"
         if (link && preview != null) {
             // The page's picture, cropped to fill the square (like Apple's previews).
@@ -1664,7 +1902,7 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
                 lineTo(iconBox.centerX() - radius * 0.3f, iconBox.centerY() + radius * 0.45f)
                 close()
             }
-            canvas.drawPath(triangle, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
+            canvas.drawPath(triangle, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (android.graphics.Color.luminance(colors.accent) > 0.3f) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt() })
         } else {
             // A sheet with a folded corner, the extension on it.
             val sheet = android.graphics.RectF(iconBox.left + 6 * density, iconBox.top, iconBox.right - 6 * density, iconBox.bottom)
@@ -1676,23 +1914,25 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         }
         val textLeft = 68 * density
         val maxText = width - textLeft - 12 * density
-        val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.label; textSize = 16 * resources.displayMetrics.scaledDensity; typeface = Typeface.DEFAULT_BOLD }
-        val sub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.secondary; textSize = 13 * resources.displayMetrics.scaledDensity }
         val label = when {
-            link -> block.optString("n").ifEmpty { block.optString("dm") }
+            link -> block.optString("n").ifEmpty { Links.address(LinkPreview.leadsTo(block)).take(500) }
             AudioNotes.isAudio(block) -> tr("Audioaufnahme")
             else -> block.optString("n", tr("Datei"))
         }
         val name = android.text.TextUtils.ellipsize(label, title, maxText,
             if (link) android.text.TextUtils.TruncateAt.END else android.text.TextUtils.TruncateAt.MIDDLE).toString()
-        canvas.drawText(name, textLeft, height / 2f - 3 * density, title)
-        val details = if (link) android.text.TextUtils.ellipsize(block.optString("dm"), sub, maxText, android.text.TextUtils.TruncateAt.END).toString()
-            else fileDetails(block)
-        canvas.drawText(details, textLeft, height / 2f + 17 * density, sub)
+        canvas.drawText(name, textLeft, lines.title, title)
+        val details = if (link) android.text.TextUtils.ellipsize(Links.address(LinkPreview.leadsTo(block)).take(500), sub, maxText, android.text.TextUtils.TruncateAt.END).toString()
+            else fileDetails(block).also { words ->
+                // „PDF-Dokument · 11,2 MB“ in large text: a little smaller rather than cut off.
+                val wide = sub.measureText(words)
+                if (wide > maxText) sub.textSize *= maxText / wide
+            }
+        canvas.drawText(details, textLeft, lines.details, sub)
         return BitmapDrawable(resources, bitmap).apply { setBounds(0, 0, width, height) }
     }
 
-    // --- recordings: a voice message bubble like in Apple's Messages (Olaf's choice of five
+    // --- recordings: a voice message bubble like in Apple's Messages (the choice of five
     //     designs, 900036dc; HIG: filled play/pause, a tap target of 44 dp, even digits) ---------
 
     private val waveLeft get() = 54 * density
@@ -1709,13 +1949,12 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         val d = density
         val fileId = block.optString("f")
         // Readable on the accent (HIG contrast): white on the darker accent, near black on the bright one (dark mode).
-        val onAccent = if (android.graphics.Color.luminance(colors.accent) > 0.55f) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()
+        val onAccent = if (android.graphics.Color.luminance(colors.accent) > 0.3f) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()
         val time = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = onAccent; textSize = 13 * resources.displayMetrics.scaledDensity; typeface = Typeface.DEFAULT_BOLD
             fontFeatureSettings = "tnum"; textAlign = Paint.Align.RIGHT
         }
-        val length = block.optDouble("d", 0.0)
-        val shown = if (view != null) AudioNotes.durationText(maxOf(0L, view.length - view.position) / 1000.0) else AudioNotes.durationText(length)
+        val shown = audioTime(block)
         val timeWidth = maxOf(time.measureText("00:00"), time.measureText(shown))
         val width = (waveLeft + waveWidth + 12 * d + timeWidth + 16 * d).toInt()
         val height = (46 * d).toInt()
@@ -1872,12 +2111,15 @@ class RichEditor(context: Context, private var colors: EditorColors, private val
         else -> span is HighlightSpan && span.name == name
     }
 
+    /** What the keyboard puts on the word being typed (its underline) is no formatting of the note. */
+    private fun ofKeyboard(text: Spanned, span: Any) = text.getSpanFlags(span) and Spanned.SPAN_COMPOSING != 0
+
     private fun hasInline(text: Spanned, name: String, index: Int): Boolean =
-        text.getSpans(index, index + 1, Any::class.java).any { matches(it, name) && text.getSpanStart(it) <= index && text.getSpanEnd(it) > index }
+        text.getSpans(index, index + 1, Any::class.java).any { matches(it, name) && !ofKeyboard(text, it) && text.getSpanStart(it) <= index && text.getSpanEnd(it) > index }
 
     private fun removeInline(text: Spannable, name: String, start: Int, end: Int) {
         for (span in text.getSpans(start, end, Any::class.java)) {
-            if (!matches(span, name)) continue
+            if (!matches(span, name) || ofKeyboard(text, span)) continue
             val spanStart = text.getSpanStart(span)
             val spanEnd = text.getSpanEnd(span)
             text.removeSpan(span)

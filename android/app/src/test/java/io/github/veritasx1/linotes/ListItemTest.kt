@@ -45,13 +45,13 @@ class ListItemTest {
 
     @Test
     fun webAddressesBecomeLinksButAreNotSaved() {
-        val editor = editor(b("title", "Links"), b("body", "Siehe https://developer.apple.com/design/tips/, und exampleserver.lisoftware.de."))
+        val editor = editor(b("title", "Links"), b("body", "Siehe https://developer.apple.com/design/tips/, und www.example.org."))
         val text = editor.text!!
         val links = text.getSpans(0, text.length, io.github.veritasx1.linotes.ui.LinkSpan::class.java)
             .map { text.substring(text.getSpanStart(it), text.getSpanEnd(it)) }.sorted()
-        assertEquals(listOf("https://developer.apple.com/design/tips/", "exampleserver.lisoftware.de"), links)
+        assertEquals(listOf("https://developer.apple.com/design/tips/", "www.example.org"), links)
         val saved = editor.toBlocks()[1]
-        assertEquals("Siehe https://developer.apple.com/design/tips/, und exampleserver.lisoftware.de.", saved.getString("x"))
+        assertEquals("Siehe https://developer.apple.com/design/tips/, und www.example.org.", saved.getString("x"))
         assertEquals(false, saved.has("s"))
     }
 

@@ -45,7 +45,7 @@ object Pairing {
                 last = message.getInt("seq")
             }
         }
-        throw PairingError(tr("Zeitüberschreitung"))
+        throw PairingError(tr("Das andere Gerät hat nicht rechtzeitig geantwortet. Bitte versuche es noch einmal."))
     }
 
     private fun payloadKey(ke: ByteArray) = E2E.hkdf(ke, "linotes v2 pairing payload")
@@ -119,7 +119,7 @@ object Pairing {
             val result = spake.finish(E2E.hex(reply.getString("p")))
             if (!equal(reply.optString("c"), E2E.toHex(result.expected))) throw PairingError(tr("Der eingegebene Code war falsch."))
             val peer = peerPublic(users, otherId)
-            if (!equal(reply.optString("m"), mac(result.ke, VERIFY_B, peer))) throw PairingError(tr("Der Schlüssel des anderen Accounts stimmt nicht mit dem Server überein!"))
+            if (!equal(reply.optString("m"), mac(result.ke, VERIFY_B, peer))) throw PairingError(tr("Der Schlüssel dieser Person passt nicht zu dem, den der Server nennt. Teile vorerst nichts und frag bei ihr nach."))
             api.relayPost(channel, "A", JSONObject().put("c", E2E.toHex(result.confirmation)).put("m", mac(result.ke, VERIFY_A, myPublic)).toString())
             return E2E.fingerprint(peer)
         }
@@ -135,7 +135,7 @@ object Pairing {
         val done = JSONObject(waitMessage(api, channel, first.getInt("seq"), "A", 60).getString("body"))
         if (!equal(done.optString("c"), E2E.toHex(result.expected))) throw PairingError(tr("Der Code war falsch."))
         val peer = peerPublic(users, otherId)
-        if (!equal(done.optString("m"), mac(result.ke, VERIFY_A, peer))) throw PairingError(tr("Der Schlüssel des anderen Accounts stimmt nicht mit dem Server überein!"))
+        if (!equal(done.optString("m"), mac(result.ke, VERIFY_A, peer))) throw PairingError(tr("Der Schlüssel dieser Person passt nicht zu dem, den der Server nennt. Teile vorerst nichts und frag bei ihr nach."))
         return E2E.fingerprint(peer)
     }
 

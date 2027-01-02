@@ -3,12 +3,14 @@
 import datetime
 import re
 import time
-from .i18n import _
+from . import dates
+from .i18n import _, ngettext
 
 
 # --- notes ------------------------------------------------------
 
-TAG = re.compile(r"(?<![\w#])#([^\W\d_][\w-]{0,40})", re.UNICODE)
+# Levels with "/" (3644f8a0): #projekt/linotes. Not the anchor of a web address (…/#anker). Same as Model.tagPattern on Android.
+TAG = re.compile(r"(?<![\w#/])#([^\W\d_][\w-]{0,40}(?:/[\w-]{1,40})*)", re.UNICODE)
 
 BLOCK_TYPES = (
     "title", "heading", "subheading", "body", "mono", "quote",
@@ -64,13 +66,60 @@ def note_tags(note):
     return tags
 
 
+def tag_within(tag, wanted):
+    """Is it the tag [wanted] or one below it? #projekt has #projekt/linotes in it, but not #projekte."""
+    return tag == wanted or tag.startswith(wanted + "/")
+
+
+def tag_levels(tags):
+    """The tags with every level above them: #a/b/c alone gives a, a/b and a/b/c."""
+    return {tag[:end] for tag in tags for end in [i for i, sign in enumerate(tag) if sign == "/"] + [len(tag)]}
+
+
 NOTE_LINK = "n:"
 MENTION = "m:"
+# A link to a heading (694eaa2d): on the same stretch as the note link lies a second span with the text of the heading. Earlier versions do
+# not know it and open the note at its top. The same in Android's Model.kt.
+HEADING_LINK = "nh:"
 
 
 def link_target(span_name):
     """The note id of a note link span ("n:<id>"), otherwise None."""
     return span_name[len(NOTE_LINK):] if isinstance(span_name, str) and span_name.startswith(NOTE_LINK) else None
+
+
+def heading_target(span_name):
+    """The text of the heading a span "nh:<text>" leads to, otherwise None."""
+    return span_name[len(HEADING_LINK):] or None if isinstance(span_name, str) and span_name.startswith(HEADING_LINK) else None
+
+
+def heading_of(spans, start, end):
+    """The heading the note link from [start] to [end] leads to; None: to the note itself."""
+    return next((heading_target(span[2]) for span in spans if len(span) == 3 and span[0] == start and span[1] == end and heading_target(span[2])), None)
+
+
+def link_text(title, heading=None):
+    return f"{title} › {heading}" if heading else title
+
+
+def day_note(notes, day, user_id):
+    """The note for [day] (34ea608b), known by its field "day", so it stays the one for the day whatever its title becomes. Only my own
+    counts, somebody else's in a shared folder does not. The same in Android's Model.dayNote."""
+    return min((note for note in notes if note["data"].get("day") == day.isoformat() and not note["data"].get("trashed") and note["owner"] == user_id),
+               key=lambda note: note["data"].get("created") or 0, default=None)
+
+
+def day_id(day, user_id):
+    """The same id on all my devices: two that start the day without a connection end up with one note."""
+    return f"day-{user_id}-{day.isoformat()}"
+
+
+def linked_from(notes, note_id):
+    """The notes that link to this one with „>>“, newest first (a4cbb82d; the same in Android's Model.linkedFrom).
+    Locked notes and those in the trash say nothing."""
+    return sorted((note for note in notes if note["id"] != note_id and not note["data"].get("trashed") and not note["data"].get("enc")
+                   and any(link_target(span[2]) == note_id for block in note_blocks(note) for span in block.get("s") or [] if len(span) > 2)),
+                  key=modified, reverse=True)
 
 
 # --- templates (Vorlagen) ---------------------------------------------------
@@ -104,7 +153,7 @@ BUILTIN_TEMPLATES = [
 def fill_template(blocks, now):
     """A copy of the blocks with {{Datum}}, {{Uhrzeit}}, {{Wochentag}} filled in; formatting spans
     move with the text (Android: Model.fillTemplate)."""
-    values = {"Datum": now.strftime("%d.%m.%Y"), "Uhrzeit": now.strftime("%H:%M"), "Wochentag": WEEKDAY_NAMES[now.weekday()]}
+    values = {"Datum": dates.full(now), "Uhrzeit": now.strftime("%H:%M"), "Wochentag": WEEKDAY_NAMES[now.weekday()]}
     result = []
     for block in blocks:
         block = {**block}
@@ -178,6 +227,8 @@ def refresh_note_links(block, title_of, name_of=None):
         target = link_target(name)
         person = mention_target(name)
         title = title_of(target) if target else None
+        if title:
+            title = link_text(title, heading_of(spans, start, end))
         if person is not None and name_of:
             title = name_of(person)
             title = "@" + title if title and title != "?" else None
@@ -207,12 +258,59 @@ def refresh_note_links(block, title_of, name_of=None):
     return updated
 
 
+# Other names a note is found by (40fa387d): "aliases", a list of texts. The same in Android's Model.aliases.
+ALIASES_MAX, ALIAS_LENGTH = 10, 80
+
+
+def clean_aliases(names):
+    clean = {}
+    for name in names:
+        name = re.sub(r"\s+", " ", name).strip()[:ALIAS_LENGTH].strip()
+        if name:
+            clean.setdefault(name.lower(), name)
+    return list(clean.values())[:ALIASES_MAX]
+
+
+def aliases(note):
+    names = note["data"].get("aliases")
+    return clean_aliases(name for name in names if isinstance(name, str)) if isinstance(names, list) else []
+
+
+def with_aliases(data, typed):
+    """The data with the names as typed, with commas between them; none: the note has no such field."""
+    names = clean_aliases(re.split(r"[,\n]", typed))
+    rest = {key: value for key, value in data.items() if key != "aliases"}
+    return {**rest, "aliases": names} if names else rest
+
+
+def note_matches(note, query):
+    """Is the note found by [query] (in small letters): in its text, its title or its other names?"""
+    return any(query in text.lower() for text in (note_text(note), note_title(note), *aliases(note)))
+
+
 def link_choices(notes, exclude=None, query="", limit=8):
     """Notes offered after typing ">>": newest first, filtered by the typed text."""
     query = query.strip().lower()
     found = [n for n in notes if n["id"] != exclude and not n["data"].get("trashed")
-             and (not query or query in note_title(n).lower())]
+             and (not query or query in note_title(n).lower() or any(query in name.lower() for name in aliases(n)))]
     found.sort(key=lambda n: -modified(n))
+    return found[:limit]
+
+
+def heading_choices(notes, query, limit=8):
+    """[(note, heading)] offered after typing ">>": from two letters on those that contain them; "Reise#Pack" looks for "Pack" in the notes
+    called "Reise". What is locked is not offered."""
+    within, sharp, part = query.partition("#") if "#" in query else ("", "", query)
+    within, part, found = within.strip().lower(), part.strip().lower(), []
+    if not sharp and len(part) < 2:
+        return []
+    for note in sorted(notes, key=modified, reverse=True):
+        if note["data"].get("trashed") or note["data"].get("enc") or within and not any(within in name.lower() for name in (note_title(note), *aliases(note))):
+            continue
+        texts = [str(block.get("x") or "").strip() for block in note_blocks(note) if block.get("t") in ("heading", "subheading")]
+        found += [(note, text) for text in dict.fromkeys(texts) if text and part in text.lower()]
+        if len(found) >= limit:
+            break
     return found[:limit]
 
 
@@ -310,7 +408,7 @@ def short_date(timestamp):
         return _("Gestern")
     if delta < 7:
         return WEEKDAYS[moment.weekday()]
-    return moment.strftime("%d.%m.%y")
+    return dates.compact(moment)
 
 
 def long_date(timestamp):
@@ -402,11 +500,17 @@ def folder_descendants(sync, folder_id):
     return found
 
 
+def folder_label(sync, folder):
+    """A folder to choose: its path, and whether others see it."""
+    path = folder_path(sync, folder)
+    return _("{name} (geteilt)", name=path) if folder.get("share") else path
+
+
 def folder_path(sync, folder):
     """"Projekte › LiNotes › Entwicklung" – for move dialogs."""
     names, current, guard = [], folder, 0
     while current is not None and guard < 32:
-        names.append(current["data"].get("name", "Ordner"))
+        names.append(current["data"].get("name") or ngettext("Ordner", "Ordner", 1))
         parent = folder_parent(sync, current)
         current = sync.get(parent) if parent else None
         guard += 1
@@ -418,6 +522,27 @@ def folder_path(sync, folder):
 # Like Apple's Reminders: none, low, medium, high – shown as ! / !! / !!! before the title.
 PRIORITIES = [(None, _("Keine")), ("niedrig", _("Niedrig")), ("mittel", _("Mittel")), ("hoch", _("Hoch"))]
 PRIORITY_MARKS = {"niedrig": "!", "mittel": "!!", "hoch": "!!!"}
+
+
+# How a board shows its cards (2df5d14f): its field "sort", missing means their own order. That order ("order") is never touched. Same as
+# Android's Model.CARD_SORTS.
+CARD_SORTS = [("", _("Eigene Reihenfolge")), ("priority", _("Nach Priorität sortieren")), ("due", _("Nach Fälligkeit sortieren"))]
+
+
+def sort_cards(cards, sort):
+    own = sorted(cards, key=lambda card: card["data"].get("order") or 0)
+    if sort == "priority":
+        ranks = {"hoch": 0, "mittel": 1, "niedrig": 2}
+        return sorted(own, key=lambda card: ranks.get(card["data"].get("priority"), 3))
+    if sort == "due":
+        def due(card):
+            text = str(card["data"].get("due") or "")
+            try:
+                return datetime.date.fromisoformat(text).isoformat() if len(text) == 10 else "9999-99-99"
+            except ValueError:
+                return "9999-99-99"
+        return sorted(own, key=due)
+    return own
 
 
 def board_columns(sync, board_id):
@@ -463,7 +588,7 @@ def is_dev_board(sync, board_id):
 
 
 # Card comments ("[Name dd.mm. HH:MM] text", as linotes-cli and the team write them): each person's head in the
-# colour the board gives them (Olaf 07.10., way C). Only shown – the notes stay plain text. Keys as the text
+# colour the board gives them (way C). Only shown – the notes stay plain text. Keys as the text
 # colours of notes, plus a dark yellow that still reads on white (the team has one); without any the board looks
 # as before.
 COMMENT_COLORS = {"purple": "#9B51E0", "pink": "#E0457F", "orange": "#E07A00", "mint": "#12A594", "blue": "#1C8CE0",
@@ -558,7 +683,7 @@ def moment_label(timestamp):
         return _("heute, {time}", time=f"{moment:%H:%M}")
     if delta == 1:
         return _("gestern, {time}", time=f"{moment:%H:%M}")
-    return moment.strftime("%d.%m.%Y")
+    return dates.full(moment)
 
 
 def card_dates(card, dev=False):

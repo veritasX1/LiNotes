@@ -1,0 +1,34 @@
+{
+ "secret": "2WvSFSAa8N8r5\/FSR9Xq\/NR5CxxeLUexqu91oAUn0cw=",
+ "auth": "\/LP29hl0K43nG1UHmW4bfEsi\/ev0AmXGZrMYXZvv\/qk=",
+ "identity": {
+  "pub": "BKZm7cNzuaPYCjYDiWdbE2QWCviXFrrXHMRVoyVTqBZv9222iXYuG\/s6QrCLM44XA12QSSpeOl0O8+aAvuM7tCs=",
+  "priv": {
+   "n": "9GMnWgdtjGKsx2IH",
+   "c": "9yH76cCTFajy6oFEL0RsR7H4GEQ8H0m+dngeNiUrK2bm9mpsPHgb0LeFOc3msMHbpm8mGFCgfxhNza4jfVOy"
+  }
+ },
+ "wrapped": {
+  "e": "BBz0CX4yDnhPgr99HMilnLNvwNs\/CWSJqhQxt2kBK2FC2atkPdFFfxdhoChenprh1J5YLP9OdDNINMBB3WlYbMw=",
+  "n": "iPbXY2aPb4+rgQkP",
+  "c": "p\/7CwHMPx8jLJC9CqtT7oDX76HXdd9ARK019\/1UlsTLEamyhsJ9L4xtk\/CxwFdJ9"
+ },
+ "share_key": "MVHNqnu09gATCv7JqRthIXrV2QkIZ75H+oRgyyPnwbI=",
+ "sealed": {
+  "n": "0DMQZAhdxYqs\/SrD",
+  "c": "aH9DmjSytBB4EL1ujTtRc5CTlony+ORFQmwixmxjJzJdC07o\/RdST3z2hhs="
+ },
+ "blob": "jl4tgokIs9wOqxtb4+FE1kLq0fKF9SWyPy5PGAvrw6g=",
+ "keyfile": {
+  "format": "linotes-key",
+  "version": 1,
+  "username": "max",
+  "kdf": "pbkdf2-sha256",
+  "iterations": 600000,
+  "salt": "LeF2KNvfUB8ZGqr0HsSE8A==",
+  "box": {
+   "n": "VVttwvDJmyCXFFEW",
+   "c": "dsAsr+zrfqV3B1FNcEXcKzVrKaqaSxr0nTF1bq3paombmlM+AqoNazdjFW1Im92KQHDJJdGIKahwU5JdqhcYw9y2\/eqiZ8GW0DiUjIl\/b\/cUQftYtQUVv3TozDFvlCmqmNLfz6ZEVr4Laca6pSrFjES1LGZiw49NkAxt"
+  }
+ }
+}

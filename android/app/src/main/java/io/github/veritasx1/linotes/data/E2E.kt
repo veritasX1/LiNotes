@@ -209,6 +209,9 @@ object E2E {
     // --- key file --------------------------------------------------------
 
     const val KEYFILE_ITERATIONS = 600_000
+    /** Card 3be0aa6a, the same on Ubuntu: more would be a damaged file, and computing it could not be stopped. */
+    private const val MOST_ITERATIONS = 5_000_000
+    private const val LARGEST_KEYFILE = 64 * 1024
 
     private fun pbkdf2(passphrase: String, salt: ByteArray, iterations: Int): ByteArray =
         SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -226,11 +229,31 @@ object E2E {
 
     data class KeyfileContent(val server: String, val username: String, val account: Account)
 
+    /** A key file as it lies on the disk. Whatever is wrong with it (or the passphrase): [CryptoError], never anything else (card 3be0aa6a). */
+    fun importKeyfile(file: ByteArray, passphrase: String): KeyfileContent = try {
+        if (file.size > LARGEST_KEYFILE) throw CryptoError("too large for a key file")
+        importKeyfile(JSONObject(file.decodeToString().removePrefix("\uFEFF")), passphrase)
+    } catch (failure: CryptoError) {
+        throw failure
+    } catch (failure: Exception) {
+        throw CryptoError("damaged key file")
+    } catch (failure: StackOverflowError) {          // thousands of nested brackets
+        throw CryptoError("damaged key file")
+    }
+
     fun importKeyfile(data: JSONObject, passphrase: String): KeyfileContent {
         if (data.optString("format") != "linotes-key") throw CryptoError("not a LiNotes key file")
-        val key = pbkdf2(passphrase, unb64(data.getString("salt")), data.optInt("iterations", KEYFILE_ITERATIONS))
+        // A whole number, as on Ubuntu: neither words nor null nor 1e30 (optInt would read them as something)
+        val iterations = when (val told = data.opt("iterations")) { null -> KEYFILE_ITERATIONS.toLong(); is Int -> told.toLong(); is Long -> told; else -> 0L }
+        if (iterations !in 1L..MOST_ITERATIONS) throw CryptoError("impossible iterations")
+        val key = pbkdf2(passphrase, unb64(data.getString("salt")), iterations.toInt())
         val content = open(key, data.getJSONObject("box"), "linotes-key")
-        return KeyfileContent(content.getString("server"), content.getString("username"), Account(unb64(content.getString("secret"))))
+        val server = content.getString("server")
+        val username = content.getString("username")
+        val secret = unb64(content.getString("secret"))
+        if (!server.startsWith("https://", ignoreCase = true) && !server.startsWith("http://", ignoreCase = true) || username.isBlank() || content.isNull("username") || secret.size != 32)
+            throw CryptoError("incomplete key file")
+        return KeyfileContent(server, username, Account(secret))
     }
 
     // --- SPAKE2 (RFC 9382, P256-SHA256-HKDF-HMAC) ---------------------------

@@ -3,6 +3,7 @@ package io.github.veritasx1.linotes.ui
 import io.github.veritasx1.linotes.i18n.tr
 
 import android.content.Context
+import io.github.veritasx1.linotes.data.SoundOf
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,13 +85,21 @@ object AudioNotes {
         return FloatArray(bars) { (Math.round(maxOf(0.08, kotlin.math.sqrt(values[it].toDouble() / top)) * 1000) / 1000.0).toFloat() }
     }
 
+    /** The length of a sound in seconds, null if it cannot be read – blocking, reads from memory only (card f1e63c1c). */
+    fun length(sound: ByteArray): Double? = android.media.MediaMetadataRetriever().let { reader ->
+        try {
+            reader.setDataSource(SoundOf(sound))
+            reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }?.let { Math.round(it / 100.0) / 10.0 }
+        } catch (error: Exception) { null } finally { runCatching { reader.release() } }
+    }
+
     /** Read a recording and give its waveform – blocking, run it in the background. Only loudness
      *  leaves this function, nothing is stored. */
-    fun waveform(file: File, bars: Int = BARS): FloatArray {
+    fun waveform(sound: ByteArray, bars: Int = BARS): FloatArray {
         val extractor = android.media.MediaExtractor()
         var codec: android.media.MediaCodec? = null
         try {
-            extractor.setDataSource(file.absolutePath)
+            extractor.setDataSource(SoundOf(sound))
             val track = (0 until extractor.trackCount).first {
                 extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             }
@@ -165,7 +176,7 @@ object AudioNotes {
     }
 
     fun recordingName(): String =
-        java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("'Aufnahme' yyyy-MM-dd HH-mm")) + ".$extension"
+        tr("Aufnahme") + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern(" yyyy-MM-dd HH-mm")) + ".$extension"
 }
 
 class Recorder(context: Context, val file: File) {
@@ -183,6 +194,9 @@ class Recorder(context: Context, val file: File) {
         setOutputFile(file.absolutePath)
     }
     private var started = 0L
+    /** Long enough, but Android could not finish the file. */
+    var broken = false
+        private set
 
     fun start() {
         recorder.prepare()
@@ -195,8 +209,10 @@ class Recorder(context: Context, val file: File) {
     /** Finish the file; returns its length in seconds, or null if nothing usable was recorded. */
     fun stop(keep: Boolean): Double? {
         val length = elapsed()
+        broken = false
         val ok = try { recorder.stop(); true } catch (error: RuntimeException) { false }  // stop() throws if too short
         recorder.release()
+        broken = keep && !ok && length >= 0.5
         if (!keep || !ok || length < 0.5) { file.delete(); return null }
         return length
     }
@@ -219,22 +235,23 @@ fun RecordDialog(onDone: (File, Double) -> Unit, onFailed: (String) -> Unit, onC
         val length = recorder.stop(keep)
         when {
             !keep -> onCancel()
-            length == null -> onFailed(tr("Die Aufnahme war zu kurz."))
+            length == null -> onFailed(if (recorder.broken) tr("Die Aufnahme ließ sich nicht sichern und ist verloren. Nimm sie bitte noch einmal auf.") else tr("Die Aufnahme war zu kurz."))
             else -> onDone(recorder.file, length)
         }
     }
     LaunchedEffect(recorder) {
-        if (recorder == null) { onFailed(tr("Das Mikrofon lässt sich nicht öffnen.")); return@LaunchedEffect }
+        if (recorder == null) { onFailed(tr("LiNotes kann das Mikrofon gerade nicht benutzen.")); return@LaunchedEffect }
         while (!finished) { elapsed = recorder.elapsed(); delay(250) }
     }
-    DisposableEffect(Unit) { onDispose { finish(false) } }
+    // Turned the phone, or left: what was recorded stays. Only „Abbrechen“ throws it away.
+    DisposableEffect(Unit) { onDispose { finish(true) } }
     if (recorder == null) return
-    Dialog(onDismissRequest = { finish(false) }, properties = DialogProperties(dismissOnClickOutside = false)) {
+    Dialog(onDismissRequest = { finish(true) }, properties = DialogProperties(dismissOnClickOutside = false)) {
         Column(
             Modifier.width(290.dp).clip(RoundedCornerShape(14.dp)).background(if (colors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F2)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(tr("Audioaufnahme"), style = Type.headline, color = colors.label)
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -246,15 +263,7 @@ fun RecordDialog(onDone: (File, Double) -> Unit, onFailed: (String) -> Unit, onC
                 Text(tr("Aufnahme läuft …"), style = Type.footnote, color = colors.secondary)
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Row(Modifier.fillMaxWidth().height(46.dp)) {
-                Box(Modifier.weight(1f).fillMaxSize().clickable { finish(false) }, contentAlignment = Alignment.Center) {
-                    Text(tr("Abbrechen"), style = Type.body, color = colors.accentText)
-                }
-                Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
-                Box(Modifier.weight(1f).fillMaxSize().clickable { finish(true) }, contentAlignment = Alignment.Center) {
-                    Text(tr("Fertig"), style = Type.headline, color = colors.accentText)
-                }
-            }
+            DialogButtons(listOf(DialogButton(tr("Abbrechen")) { finish(false) }, DialogButton(tr("Fertig"), bold = true) { finish(true) }))
         }
     }
 }
@@ -270,11 +279,11 @@ class AudioPlayer {
     var length by mutableLongStateOf(0L)
     private var player: MediaPlayer? = null
 
-    fun play(fileId: String, file: File) {
+    fun play(fileId: String, sound: ByteArray) {
         stop()
         player = MediaPlayer().apply {
-            setDataSource(file.absolutePath)
-            setOnCompletionListener { stop() }
+            setDataSource(SoundOf(sound))
+            setOnCompletionListener { this@AudioPlayer.stop() }     // not the player's own stop() (card 4be97e39)
             prepare()
             start()
         }

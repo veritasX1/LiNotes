@@ -1,5 +1,6 @@
 package io.github.veritasx1.linotes.data
 
+import io.github.veritasx1.linotes.Interop
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -8,15 +9,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 import java.math.BigInteger
 
 // Robolectric only for org.json (the crypto itself is plain JVM).
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class E2ETest {
-    private val scratch = File("/tmp/claude-1000/-home-user/307e9b08-3ef7-4558-9ee3-51920f668e56/scratchpad")
-
     private data class Vector(val a: String, val b: String, val w: String, val x: String, val y: String,
                               val pA: String, val pB: String, val ke: String, val cA: String, val cB: String)
 
@@ -61,7 +59,7 @@ class E2ETest {
 
     @Test
     fun opensWhatLinuxWrote() {
-        val s = JSONObject(File(scratch, "interop_py.json").readText())
+        val s = JSONObject(Interop.read("linux.json"))
         val account = E2E.Account(E2E.unb64(s.getString("secret")))
         assertEquals(s.getString("auth"), account.auth)
         val identity = E2E.Identity.fromSealed(account, s.getJSONObject("identity"))
@@ -71,7 +69,7 @@ class E2ETest {
         assertEquals("Milch äöü ß", item.getString("text"))
         assertEquals("bilddaten", E2E.openBytes(shareKey, E2E.unb64(s.getString("blob")), "file-1").decodeToString())
         val keyfile = E2E.importKeyfile(s.getJSONObject("keyfile"), "tresor-passphrase")
-        assertEquals("otto", keyfile.username)
+        assertEquals("erika", keyfile.username)
         assertArrayEquals(account.secret, keyfile.account.secret)
         assertEquals(s.getString("safety"), E2E.safetyNumber(identity.public, s.getString("safety_other")))
         assertEquals(s.getString("fingerprint"), E2E.fingerprint(identity.public))
@@ -80,7 +78,7 @@ class E2ETest {
         try { E2E.importKeyfile(s.getJSONObject("keyfile"), "falsch") } catch (error: E2E.CryptoError) { rejected = true }
         assertTrue(rejected)
 
-        // The other direction: Linux checks what Android writes.
+        // The other direction: Linux checks what Android writes (linux/tests/test_interop.py).
         val androidAccount = E2E.Account.create()
         val androidIdentity = E2E.Identity.create()
         val key = E2E.newKey()
@@ -91,7 +89,7 @@ class E2ETest {
             .put("share_key", E2E.b64(key))
             .put("sealed", E2E.seal(key, JSONObject().put("text", "Butter / Brot ä"), "item-2|m"))
             .put("blob", E2E.b64(E2E.sealBytes(key, "foto".toByteArray(), "file-2")))
-            .put("keyfile", E2E.exportKeyfile("https://x.example", "erika", androidAccount, "zweite-passphrase"))
-        File(scratch, "interop_android.json").writeText(out.toString())
+            .put("keyfile", E2E.exportKeyfile("https://x.example", "max", androidAccount, "zweite-passphrase"))
+        Interop.write("android.json", out.toString(1))
     }
 }

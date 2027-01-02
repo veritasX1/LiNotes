@@ -93,7 +93,7 @@ Muster des Geräts erfolgen (Android-Keystore mit Benutzer-Authentifizierung).
 
 - Notizen entstehen auf dem Gerät und werden hochgeladen.
 - Pro Notiz wählbar, wie lange der Inhalt auf dem Gerät bleibt: Immer, 90, 30,
-  7 Tage ohne Öffnen oder „Nur auf dem Server“. Standard 90 Tage; angeheftete
+  7 Tage ohne Öffnen oder „Nur auf dem Server“. Standard 90 Tage; angepinnte
   Notizen, Listen und Boards bleiben immer. Danach bleiben nur Titel und Datum,
   der Inhalt wird beim Öffnen geladen.
 
@@ -101,7 +101,11 @@ Muster des Geräts erfolgen (Android-Keystore mit Benutzer-Authentifizierung).
 
 - Nur mit Einladungscode kann ein Konto entstehen; keine Standard-Serveradresse
   in den Apps.
-- HTTPS, Anmeldeversuche begrenzt, keine Zugriffsprotokolle.
+- HTTPS, Anmeldeversuche begrenzt.
+- LiNotes führt kein Zugriffsprotokoll. Eine falsche Anmeldung schreibt der
+  Server mit Zeit und Netzadresse auf, damit Einbruchsversuche auffallen. Auch
+  Fehlermeldungen des Webservers können eine Netzadresse enthalten. Wie lange
+  beides bleibt, bestimmt die Einrichtung des Servers.
 
 
 ## Ohne Server

@@ -10,9 +10,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 
-from . import plans
+from . import deleting, plans
+from .icons import button_row
 from . import smoothscroll
 from .dialogs import ask_text
+from . import dates
 from .i18n import _
 
 COLUMN_TYPES = [("free", _("Freie Spalten")), ("weekdays", _("Wochentage")), ("dates", _("Datum (Tage)")), ("weeks", _("Wochen"))]
@@ -49,15 +51,19 @@ class PlanView(Gtk.Box):
         self.saved = None
         self.save_source = None
 
-        bar = Gtk.Box(spacing=6, margin_start=16, margin_end=16, margin_top=12, margin_bottom=8)
+        self.bar = bar = Gtk.Box(spacing=6, margin_start=16, margin_end=16, margin_top=12, margin_bottom=8)
         self.title = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END, css_classes=["title-2"])
         bar.append(self.title)
-        self.tools = Gtk.Box(spacing=6)
+        self.tools = button_row(6)
         bar.append(self.tools)
         self.append(bar)
         self.scroller = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
         smoothscroll.enable(self.scroller)
         self.append(self.scroller)
+
+    def set_narrow(self, narrow):
+        """The name keeps a line of its own, the buttons stand below it (card fb296ff4)."""
+        self.bar.set_orientation(Gtk.Orientation.VERTICAL if narrow else Gtk.Orientation.HORIZONTAL)
 
     # --- loading and saving ---
 
@@ -96,8 +102,12 @@ class PlanView(Gtk.Box):
             self.save_source = None
         obj = self.sync.get(self.plan_id) if self.plan_id else None
         if obj is not None and self.data != self.saved:
-            self.sync.put("plan", self.data, obj.get("share"), self.plan_id, notify=False)
+            wanted = self.data
+            now = self.sync.put_over(self.plan_id, self.saved, wanted)   # maybe changed elsewhere meanwhile (card bb77f3d7)
+            self.data = dict(now["data"])
             self.saved = dict(self.data)
+            if self.data != wanted:
+                self.build()
         return False
 
     # --- building ---
@@ -114,12 +124,13 @@ class PlanView(Gtk.Box):
 
     def build(self):
         self.title.set_label(self.data.get("name") or _("Plan"))
+        self.title.set_tooltip_text(self.title.get_label())
         self.clear_tools()
         if self.data.get("mode") == "timeline":
             self.build_timeline()
         else:
             self.build_grid()
-        self.tool(_("PDF …"), self.export, _("Als PDF speichern oder drucken (zum Aushängen)"))
+        self.tool(_("PDF …"), self.export, _("Als PDF sichern oder drucken (zum Aushängen)"))
 
     # --- grid ---
 
@@ -231,7 +242,7 @@ class PlanView(Gtk.Box):
             if row is not None:
                 item(_("Zeile darüber einfügen"), lambda: self.change(plans.insert_row(self.data, row), True))
                 item(_("Zeile darunter einfügen"), lambda: self.change(plans.insert_row(self.data, row + 1), True))
-                item(_("Zeile löschen"), lambda: self.change(plans.remove_row(self.data, row), True), rows > 1)
+                item(_("Zeile löschen …"), lambda: self.ask_row(row), rows > 1)
                 item(_("Zeile nach oben"), lambda: self.change(plans.move_row(self.data, row, row - 1), True), row > 0)
                 item(_("Zeile nach unten"), lambda: self.change(plans.move_row(self.data, row, row + 1), True), row < rows - 1)
             if column is not None:
@@ -240,8 +251,8 @@ class PlanView(Gtk.Box):
                      lambda: self.change(plans.insert_column(self.data, column), True))
                 if free:
                     item(_("Spalte rechts einfügen"), lambda: self.change(plans.insert_column(self.data, column + 1), True))
-                item(_("Spalte löschen") if free else _("Letzte Spalte entfernen"),
-                     lambda: self.change(plans.remove_column(self.data, column), True), plans.column_count(self.data) > 1)
+                item(_("Spalte löschen …") if free else _("Letzte Spalte löschen …"),
+                     lambda: self.ask_column(column if free else plans.column_count(self.data) - 1), plans.column_count(self.data) > 1)
             popover.set_child(box)
             popover.set_parent(widget)
             rect = Gdk.Rectangle()
@@ -298,7 +309,7 @@ class PlanView(Gtk.Box):
                     tasks.attach(Gtk.Label(label=_("◆ Meilenstein"), xalign=0, css_classes=["dim-label"]), col, line, 1, 1)
                     continue
                 value = plans.day(task.get(key))
-                date = Gtk.Entry(text=value.strftime("%d.%m.%Y") if value else "", width_chars=10, placeholder_text="TT.MM.JJJJ",
+                date = Gtk.Entry(text=dates.full(value) if value else "", width_chars=10, placeholder_text=dates.hint(_("TT.MM.JJJJ")),
                                  tooltip_text=_("Mit Enter übernehmen"))
                 date.shown = date.get_text()  # only a changed field counts (also after reordering)
                 # Taken on Enter or when leaving the field – not while typing, or every half-typed
@@ -319,8 +330,8 @@ class PlanView(Gtk.Box):
             line += 1
             if task.get("moved"):
                 days = [entry.get("was") for entry in task["moved"]] + [task.get("from")]
-                trail = " → ".join(d.strftime("%d.%m.%Y") for d in map(plans.day, days) if d)
-                history = Gtk.Label(label=f"verschoben: {trail}", xalign=0, css_classes=["dim-label", "caption"])
+                trail = " → ".join(dates.full(d) for d in map(plans.day, days) if d)
+                history = Gtk.Label(label=_("verschoben: {trail}", trail=trail), xalign=0, css_classes=["dim-label", "caption"])
                 tasks.attach(history, 1, line, 4, 1)
                 line += 1
         box.append(tasks)
@@ -338,11 +349,8 @@ class PlanView(Gtk.Box):
     def set_task_date(self, index, key, entry):
         if index >= len(self.tasks()) or entry.get_text().strip() == entry.shown:
             return
-        try:
-            value = datetime.datetime.strptime(entry.get_text().strip(), "%d.%m.%Y").date()
-            if value.year < 1000:
-                raise ValueError(_("Jahr vierstellig"))
-        except ValueError:
+        value = dates.parse(entry.get_text())
+        if value is None or value.year < 1000:
             entry.add_css_class("error")
             return
         entry.remove_css_class("error")
@@ -364,10 +372,42 @@ class PlanView(Gtk.Box):
             task["m"] = True
         self.change({**self.data, "tasks": self.tasks() + [task]}, True)
 
+    def ask_part(self, name, message, place, remove):
+        """A part of the plan goes after a question (card bdbca841). [place](data) finds it again – the plan may change while the question stands."""
+        plan, before = self.plan_id, place(self.data)
+
+        def act():
+            if self.plan_id == plan and place(self.data) == before:
+                self.change(remove(self.data), True)
+        return deleting.ask_remove(self.window, name, message, act)
+
+    def ask_row(self, row):
+        def place(data):
+            rows = data.get("rows") or [""]
+            return (len(rows), rows[row], plans.cells(data)[row]) if row < len(rows) else None
+        self.ask_part((self.data.get("rows") or [""])[row].strip() or _("Zeile"), _("Die Zeile wird mit allen Einträgen gelöscht."),
+                      place, lambda data: plans.remove_row(data, row))
+
+    def ask_column(self, column):
+        def place(data):
+            labels = plans.column_labels(data)
+            return (len(labels), labels[column], [cells[column] for cells in plans.cells(data)]) if column < len(labels) else None
+        self.ask_part(plans.column_labels(self.data)[column].strip() or _("Spalte"), _("Die Spalte wird mit allen Einträgen gelöscht."),
+                      place, lambda data: plans.remove_column(data, column))
+
     def remove_task(self, index):
-        tasks = self.tasks()
-        del tasks[index]
-        self.change({**self.data, "tasks": tasks}, True)
+        task = self.tasks()[index]
+
+        def place(data):
+            tasks = data.get("tasks") or []
+            return tasks[index] if index < len(tasks) else None
+
+        def remove(data):
+            tasks = list(data.get("tasks") or [])
+            del tasks[index]
+            return {**data, "tasks": tasks}
+        self.ask_part((task.get("x") or "").strip() or (_("Meilenstein") if task.get("m") else _("Aufgabe")),
+                      _("Der Meilenstein wird aus dem Plan gelöscht.") if task.get("m") else _("Die Aufgabe wird aus dem Plan gelöscht."), place, remove)
 
     def draw_timeline(self, area, cr, width, height):
         first, last = plans.timeline_range(self.data)

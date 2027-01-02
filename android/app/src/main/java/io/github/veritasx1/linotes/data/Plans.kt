@@ -30,14 +30,14 @@ object Plans {
 
     fun day(text: String?): LocalDate? = try { if (text.isNullOrEmpty()) null else LocalDate.parse(text) } catch (error: Exception) { null }
     fun monday(date: LocalDate): LocalDate = date.minusDays((date.dayOfWeek.value - 1).toLong())
-    /** 05.10. · 10/5 · 05/10 – as each language writes a short date (the same as Ubuntu's plans.short_date). */
-    fun short(date: LocalDate) = when (io.github.veritasx1.linotes.i18n.I18n.language()) {
-        "en" -> "${date.monthValue}/${date.dayOfMonth}"
-        "fr" -> "%02d/%02d".format(date.dayOfMonth, date.monthValue)
+    /** 05.10. · 05/10, in America 10/5 – as each language writes a short date (the same as Ubuntu's plans.short_date). */
+    fun short(date: LocalDate) = when (Dates.style()) {
+        "en-US" -> "${date.monthValue}/${date.dayOfMonth}"
+        "en", "fr" -> "%02d/%02d".format(date.dayOfMonth, date.monthValue)
         else -> "%02d.%02d.".format(date.dayOfMonth, date.monthValue)
     }
 
-    /** „KW 41 · 05.10.“ · „Wk 41 · 10/5“ · „Sem. 41 · 05/10“ */
+    /** „KW 41 · 05.10.“ · „Wk 41 · 05/10“ · „Sem. 41 · 05/10“ */
     fun weekLabel(date: LocalDate) = io.github.veritasx1.linotes.i18n.tr("KW {week} · {date}",
         "week" to date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR), "date" to short(date))
     private fun cols(plan: JSONObject) = plan.optJSONObject("cols") ?: JSONObject()
@@ -301,9 +301,8 @@ object Plans {
     /** The plan as rows of text (PDF, search). */
     fun textRows(plan: JSONObject, today: LocalDate = LocalDate.now()): List<List<String>> {
         if (isTimeline(plan)) {
-            fun german(date: LocalDate) = "%02d.%02d.%d".format(date.dayOfMonth, date.monthValue, date.year)
             return listOf(listOf(tr("Aufgabe"), tr("Von"), tr("Bis"))) + tasks(plan).mapNotNull { task ->
-                taskSpan(task)?.let { (from, to) -> listOf(task.optString("x") + if (task.optBoolean("m")) " ◆" else "", german(from), german(to)) }
+                taskSpan(task)?.let { (from, to) -> listOf(task.optString("x") + if (task.optBoolean("m")) " ◆" else "", Dates.full(from), Dates.full(to)) }
             }
         }
         return listOf(listOf("") + columnLabels(plan, today)) + rows(plan).mapIndexed { r, label ->

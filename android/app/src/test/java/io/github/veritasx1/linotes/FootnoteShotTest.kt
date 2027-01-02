@@ -50,7 +50,7 @@ class FootnoteShotTest {
     @Test
     fun screen() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         sync.proFeatures = true
         val note = sync.put("note", JSONObject().put("folder", Model.privateFolder(sync.userId)).put("created", Model.now()).put("modified", Model.now())

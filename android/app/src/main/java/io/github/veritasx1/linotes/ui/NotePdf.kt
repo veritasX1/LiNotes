@@ -89,7 +89,8 @@ object NotePdf {
     fun write(blocks: List<JSONObject>, header: String, file: File, image: (String) -> Bitmap?) {
         val pdf = Report.Pdf(false, header)
         val numbers = mutableMapOf<Int, Int>()
-        for (block in blocks) {
+        val kinds = blocks.map { it.optString("t", "body") }
+        for ((place, block) in blocks.withIndex()) {
             val kind = block.optString("t", "body")
             val level = block.optInt("l", 0)
             if (kind == "image") {
@@ -106,8 +107,8 @@ object NotePdf {
             }
             if (kind == "link") {
                 // A link preview: its title and the address (the address stays readable on paper).
-                val title = block.optString("n").ifEmpty { block.optString("dm") }
-                pdf.styled("🔗 $title – ${block.optString("u").ifEmpty { block.optString("x") }}", 10.5f, false, false, color = pdf.grey,
+                val said = listOf(block.optString("n"), block.optString("u").ifEmpty { block.optString("x") }).filter { it.isNotEmpty() }.joinToString(" – ")
+                pdf.styled("🔗 $said", 10.5f, false, false, color = pdf.grey,
                     mono = false, indent = 0f, space = 6f, mark = null, markColor = Color.BLACK, bar = false)
                 numbers.clear()
                 continue
@@ -179,6 +180,17 @@ object NotePdf {
                 pdf.need(probe.height.toFloat())
                 pdf.canvas.drawRect(pdf.margin - 6, pdf.y - 1, pdf.width - pdf.margin + 6, pdf.y + probe.height + 1,
                     android.graphics.Paint().apply { color = 0xFFF2F2F5.toInt() })
+            }
+            if (kind in Hints.KINDS) {
+                // The box: one band per paragraph, they join up; the sign beside the first line.
+                val begins = Hints.begins(kinds, place); val ends = Hints.end(kinds, place) == place
+                val probe = pdf.layout(if (text.isEmpty()) " " else text, pdf.paint(10.5f), pdf.width - 2 * pdf.margin - 24f)
+                if (begins) { pdf.need(probe.height + 12f); pdf.y += 5f } else pdf.need(probe.height.toFloat())
+                pdf.canvas.drawRect(pdf.margin - 6, pdf.y - (if (begins) 5f else 0f), pdf.width - pdf.margin + 6, pdf.y + probe.height + (if (ends) 5f else style.space),
+                    android.graphics.Paint().apply { color = Hints.ground(kind, false) })
+                if (begins) Hints.draw(pdf.canvas, kind, pdf.margin + 7f, pdf.y + 6.5f, 6f, false)
+                pdf.styled(text, style.size, false, false, color = Color.BLACK, mono = false, indent = 24f, space = if (ends) 11f else style.space, mark = null, markColor = Color.BLACK, bar = false)
+                continue
             }
             val mark = when {
                 kind == "number" -> "${numbers[level] ?: 1}."

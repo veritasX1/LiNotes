@@ -16,21 +16,16 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from . import smoothscroll
+from .filestore import private, title_of
 from .icons import Icon
-from .i18n import _
+from .sync import memory_dir
+from .i18n import _, file_size
 
 TEXT_TYPES = {"application/json", "application/xml", "application/x-yaml", "application/javascript",
               "application/x-sh", "application/sql", "application/csv"}
 TEXT_LIMIT = 1024 * 1024
 PDF_PAGE_LIMIT = 300
 ZOOM_STEPS = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0)
-
-
-def size_text(size):
-    for unit in (_("Bytes"), "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.0f} {unit}" if unit == "Bytes" else f"{size:.1f} {unit}".replace(".", ",")
-        size /= 1024
 
 
 def kind_of(path, mime):
@@ -68,7 +63,8 @@ class PagePicture(Gtk.Picture):
 
 class QuickLook(Adw.Dialog):
 
-    def __init__(self, window, path, name=None, mime=None):
+    def __init__(self, window, path, name=None, mime=None, files=None, locked=False):
+        """[files]: the store the path is from – the copy goes when this closes. [locked]: out of a locked note."""
         path = Path(path)
         name = name or path.name
         super().__init__(title=name, content_width=780, content_height=860)
@@ -77,9 +73,10 @@ class QuickLook(Adw.Dialog):
         self.name = name
         self.pages_dir = None
         self.closed = False
+        self.files, self.locked = files, locked
 
         header = Adw.HeaderBar()
-        title = Adw.WindowTitle(title=name, subtitle=size_text(path.stat().st_size))
+        title = Adw.WindowTitle(title=name, subtitle=file_size(path.stat().st_size, exact=True))
         header.set_title_widget(title)
 
         actions = Gio.SimpleActionGroup()
@@ -91,7 +88,7 @@ class QuickLook(Adw.Dialog):
         self.insert_action_group("look", actions)
         menu = Gio.Menu()
         menu.append(_("Mit anderer App öffnen …"), "look.open-with")
-        menu.append(_("Kopie speichern unter …"), "look.save-as")
+        menu.append(_("Kopie sichern unter …"), "look.save-as")
         menu.append(_("Kopieren"), "look.copy")
         menu.append(_("Im Dateimanager zeigen"), "look.show-in-files")
         share = Gtk.MenuButton(child=Icon("export", 16), menu_model=menu, tooltip_text=_("Teilen"))
@@ -195,8 +192,8 @@ class QuickLook(Adw.Dialog):
         scroller = Gtk.ScrolledWindow(child=self.pages, hexpand=True, vexpand=True)
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         smoothscroll.enable(scroller)
-        self.pages_dir = Path(GLib.get_user_cache_dir()) / "linotes" / "look" / GLib.uuid_string_random()
-        self.pages_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.pages_dir = memory_dir() / "look" / GLib.uuid_string_random()
+        private(self.pages_dir)
         threading.Thread(target=self.render_pdf, daemon=True).start()
         return scroller
 
@@ -273,16 +270,20 @@ class QuickLook(Adw.Dialog):
 
     # --- sharing ---------------------------------------------------
 
+    def outside(self):
+        """The file for another app: a copy that stays when this closes."""
+        return Gio.File.new_for_path(str(self.files.give_away(self.path) if self.files else self.path))
+
     def open_with(self):
-        launcher = Gtk.FileLauncher(file=Gio.File.new_for_path(str(self.path)))
+        launcher = Gtk.FileLauncher(file=self.outside())
         launcher.set_always_ask(True)
         launcher.launch(self.window, None, None)
 
     def show_in_files(self):
-        Gtk.FileLauncher(file=Gio.File.new_for_path(str(self.path))).open_containing_folder(self.window, None, None)
+        Gtk.FileLauncher(file=self.outside()).open_containing_folder(self.window, None, None)
 
     def save_as(self):
-        dialog = Gtk.FileDialog(title=_("Kopie speichern"), initial_name=self.name)
+        dialog = Gtk.FileDialog(title=_("Kopie sichern"), initial_name=title_of(self.name))
 
         def chosen(dialog, result):
             try:
@@ -292,14 +293,14 @@ class QuickLook(Adw.Dialog):
             try:
                 shutil.copyfile(self.path, target.get_path())
             except OSError as error:
-                self.window.toast(_("Speichern nicht möglich: {strerror}", strerror=error.strerror))
+                self.window.toast(_("Sichern nicht möglich: {strerror}", strerror=error.strerror))
                 return
-            self.window.toast(_("Kopie gespeichert"))
+            self.window.toast(_("Kopie gesichert"))
         dialog.save(self.window, None, chosen)
 
     def copy(self):
         """As a file (paste into Files, mail, chat); pictures also as an image."""
-        file = Gio.File.new_for_path(str(self.path))
+        file = self.outside()
         providers = [Gdk.ContentProvider.new_for_value(Gdk.FileList.new_from_list([file]))]
         texture = getattr(self, "texture", None)
         if texture is not None:
@@ -309,5 +310,7 @@ class QuickLook(Adw.Dialog):
 
     def on_closed(self, _dialog):
         self.closed = True
+        if self.files:
+            self.files.close(self.path)
         if self.pages_dir is not None:
             shutil.rmtree(self.pages_dir, ignore_errors=True)

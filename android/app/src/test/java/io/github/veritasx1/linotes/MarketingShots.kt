@@ -81,7 +81,7 @@ class MarketingShots {
 
     private fun seed(sync: SyncEngine): Map<String, String> {
         fun put(kind: String, data: JSONObject) = sync.put(kind, translate(data) as JSONObject)
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         val uid = sync.userId
         val now = Model.now()
@@ -108,7 +108,7 @@ class MarketingShots {
             block("check", "Badesachen und Handtücher", "c" to true), block("check", "Sonnencreme", "c" to true),
             block("check", "Fahrradschloss und Helm"), block("check", "Ladekabel und Powerbank"),
             block("heading", "Budget"),
-            Model.tableBlock(listOf(listOf("Posten", "Betrag", "Wer"), listOf("Unterkunft", "240 €", "Erika"), listOf("Bahn", "78 €", "Olaf"), listOf("Essen", "120 €", "beide"))),
+            Model.tableBlock(listOf(listOf("Posten", "Betrag", "Wer"), listOf("Unterkunft", "240 €", "Mia"), listOf("Bahn", "78 €", "Otto"), listOf("Essen", "120 €", "beide"))),
             block("body", calc, "s" to span(calc, "438", "b")),
             block("body", link, "s" to span(link, "Radtour Kühlungsborn", "n:$tour")), pinned = true)
         val cake = note(rezepte, 60 * 26, block("title", "Omas Apfelkuchen"), block("subheading", "Zutaten"),
@@ -119,13 +119,13 @@ class MarketingShots {
         note(haushalt, 60 * 5, block("title", "Haushaltsbuch Oktober"), block("body", "Fixkosten: 850 + 74 + 35 = 959"),
             block("body", "Lebensmittel: 412 / 2 = 206"), block("body", "Sparrate: 959 * 0,1 = 95,9"))
         val audio = sync.uploadFile(ByteArray(2048) { it.toByte() }, null)
-        val meetingText = "Kurz besprochen: Lieferung kommt Dienstag, Erika übernimmt die Abholung."
+        val meetingText = "Kurz besprochen: Lieferung kommt Dienstag, Mia übernimmt die Abholung."
         val meeting = note(Model.privateFolder(uid), 40, block("title", "Elternabend 2b"),
             block("body", meetingText, "s" to span(meetingText, "Dienstag", "b")),
             JSONObject().put("t", "file").put("f", audio).put("n", "Aufnahme.ogg").put("m", "audio/ogg").put("b", 214000).put("d", 512.4),
             JSONObject().put("t", "divider"),
             block("check", "Unterschrift bis Freitag abgeben"), block("check", "10 € Busgeld mitgeben"))
-        note(Model.privateFolder(uid), 60 * 30, block("title", "Geschenkideen"), block("heading", "Erika"), block("bullet", "Kochkurs Thai"),
+        note(Model.privateFolder(uid), 60 * 30, block("title", "Geschenkideen"), block("heading", "Mia"), block("bullet", "Kochkurs Thai"),
             block("bullet", "Konzertkarten"), block("heading", "Ben"), block("bullet", "Kletterhalle – Zehnerkarte"))
         note(Model.privateFolder(uid), 60 * 50, block("title", "Zählerstände"), block("body", "Strom 24 518 kWh · Gas 8 214 m³ · Wasser 312 m³"))
 
@@ -140,7 +140,7 @@ class MarketingShots {
             .sortedBy { it.data.optDouble("order") }.map { it.id }).toMap()
         listOf(Triple("Offen", "Steuererklärung abgeben", "hoch"), Triple("Offen", "Fahrrad zur Inspektion", "mittel"),
             Triple("Offen", "Fenster putzen", ""), Triple("In Arbeit", "Gartenhaus planen", "mittel"),
-            Triple("Erledigt", "Geburtstagsgeschenk für Erika", "")).forEachIndexed { order, (column, title, priority) ->
+            Triple("Erledigt", "Geburtstagsgeschenk für Mia", "")).forEachIndexed { order, (column, title, priority) ->
             val card = JSONObject().put("board", board).put("column", columns.getValue(column)).put("title", title).put("order", order)
                 .put("created", now).put("created_by", uid)
             if (priority.isNotEmpty()) card.put("priority", priority)
@@ -148,7 +148,7 @@ class MarketingShots {
         }
         val today = LocalDate.now()
         val putz = Plans.template("putzplan").put("name", "Putzplan WG").put("order", 1)
-        putz.put("rot", JSONObject().put("people", JSONArray(listOf("Olaf", "Erika", "Ben"))).put("start", Plans.monday(today).toString()))
+        putz.put("rot", JSONObject().put("people", JSONArray(listOf("Otto", "Mia", "Ben"))).put("start", Plans.monday(today).toString()))
         val putzId = put("plan", Plans.setCell(putz, 2, 1, "Ben (Urlaub)", "yellow")).id
         val start = Plans.monday(today).minusDays(7)
         fun task(name: String, from: Long, to: Long, color: String, milestone: Boolean = false) = JSONObject().put("x", name)

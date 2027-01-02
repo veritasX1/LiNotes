@@ -22,20 +22,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
@@ -61,10 +61,10 @@ fun ListsScreen(state: AppState, revision: Long) {
     val archivedLists = everything.filter { Model.archived(it) }
     var archiveOpen by remember { mutableStateOf(false) }
     val items = remember(revision) { sync.all("item") }
-    var creating by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf<SyncObject?>(null) }
-    var renaming by remember { mutableStateOf<SyncObject?>(null) }
-    var moving by remember { mutableStateOf<SyncObject?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var menu by rememberObject(sync)
+    var renaming by rememberObject(sync)
+    var moving by rememberObject(sync)
 
     LargeTitleScreen(
         title = tr("Listen"),
@@ -126,12 +126,8 @@ private fun ListMenu(state: AppState, list: SyncObject, onRename: () -> Unit, on
         SheetAction(if (list.data.optBoolean("grocery")) tr("Warengruppen ausschalten") else tr("Nach Warengruppen sortieren")) {
             sync.update(list.id) { it.put("grocery", !it.optBoolean("grocery")) }
         },
-        SheetAction(tr("Liste löschen"), destructive = true) {
-            for (item in sync.all("item")) if (item.data.optString("list") == list.id) sync.delete(item.id)
-            sync.delete(list.id)
-            state.pop()
-        },
-    ), onDone)
+        SheetAction(tr("Liste löschen …"), destructive = true) { state.askDelete(list) },
+    ), onDismiss = onDone)
 }
 
 @Composable
@@ -142,8 +138,9 @@ fun ListDetailScreen(state: AppState, listId: String, revision: Long) {
     val items = remember(revision, listId) { sync.all("item").filter { it.data.optString("list") == listId } }
     var showDone by remember { mutableStateOf(true) }
     var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
+    var swiped by remember { mutableStateOf<String?>(null) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val accent = listColor(list)
 
@@ -165,7 +162,7 @@ fun ListDetailScreen(state: AppState, listId: String, revision: Long) {
             LargeTitleScreen(
                 title = list.data.optString("name", tr("Liste")),
                 subtitle = tr("{size} offen · ", "size" to open.size) + shareLabel(sync, list),
-                backLabel = tr("Listen"),
+                backLabel = backLabel(state, tr("Listen")),
                 onBack = { state.pop() },
                 actions = { BarButton(Glyph.More, tr("Mehr")) { menu = true } },
             ) {
@@ -175,15 +172,15 @@ fun ListDetailScreen(state: AppState, listId: String, revision: Long) {
                     for (category in Model.categoryOrder) {
                         val group = grouped[category] ?: continue
                         section("cat-$category", header = tr(category)) {
-                            group.forEachIndexed { index, item -> ItemRow(state, item, accent, index < group.lastIndex) }
+                            group.forEachIndexed { index, item -> ItemRow(state, item, accent, swiped, { swiped = it }, index < group.lastIndex) }
                         }
                     }
                 } else if (open.isNotEmpty()) {
-                    section("open") { open.forEachIndexed { index, item -> ItemRow(state, item, accent, index < open.lastIndex) } }
+                    section("open") { open.forEachIndexed { index, item -> ItemRow(state, item, accent, swiped, { swiped = it }, index < open.lastIndex) } }
                 }
                 if (done.isNotEmpty() && showDone) {
                     section("done", header = tr("Erledigt ({size})", "size" to done.size)) {
-                        done.forEachIndexed { index, item -> ItemRow(state, item, accent, index < done.lastIndex) }
+                        done.forEachIndexed { index, item -> ItemRow(state, item, accent, swiped, { swiped = it }, index < done.lastIndex) }
                     }
                 }
             }
@@ -193,7 +190,7 @@ fun ListDetailScreen(state: AppState, listId: String, revision: Long) {
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
             Row(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(24.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Plus, Color.White, 12.dp)
+                    GlyphIcon(Glyph.Plus, onColor(accent), 12.dp)
                 }
                 Spacer(Modifier.width(12.dp))
                 Box(Modifier.weight(1f)) {
@@ -212,7 +209,7 @@ fun ListDetailScreen(state: AppState, listId: String, revision: Long) {
     if (menu) {
         ActionSheet(list.data.optString("name"), listOf(
             SheetAction(if (showDone) tr("Erledigte ausblenden") else tr("Erledigte einblenden")) { showDone = !showDone },
-            SheetAction(tr("Erledigte löschen"), destructive = true) { done.forEach { sync.delete(it.id) } },
+            SheetAction(tr("Erledigte löschen …"), destructive = true) { state.askClearDone(list) },
             SheetAction(if (list.data.optBoolean("grocery")) tr("Warengruppen ausschalten") else tr("Nach Warengruppen sortieren")) {
                 sync.update(list.id) { it.put("grocery", !it.optBoolean("grocery")) }
             },
@@ -235,20 +232,22 @@ fun ListDetailScreen(state: AppState, listId: String, revision: Long) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ItemRow(state: AppState, item: SyncObject, accent: Color, divider: Boolean) {
+private fun ItemRow(state: AppState, item: SyncObject, accent: Color, swiped: String?, onSwiped: (String?) -> Unit, divider: Boolean) {
     val colors = palette
     val sync = state.sync
     val doneFlag = item.data.optBoolean("done")
-    var editing by remember(item.id) { mutableStateOf(false) }
-    var text by remember(item.id, item.data.optString("text")) { mutableStateOf(item.data.optString("text")) }
-    val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = {
-        if (it == SwipeToDismissBoxValue.EndToStart) { sync.delete(item.id); true } else false
-    })
-    SwipeToDismissBox(dismiss, enableDismissFromStartToEnd = false, backgroundContent = {
-        Box(Modifier.fillMaxSize().background(colors.red).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
-            GlyphIcon(Glyph.Trash, Color.White, 22.dp)
-        }
-    }) {
+    var editing by rememberSaveable(item.id) { mutableStateOf(false) }
+    var text by rememberSaveable(item.id, item.data.optString("text")) { mutableStateOf(item.data.optString("text")) }
+    // Also when the field or the list is left without „Fertig“ (7ff133c8); emptied and left, the old text stays.
+    fun finish() {
+        if (!editing) return
+        editing = false
+        if (text.isBlank()) text = item.data.optString("text")
+        else if (text.trim() != sync.get(item.id)?.data?.optString("text")) sync.update(item.id) { it.put("text", text.trim()); it.remove("category") }
+    }
+    val leave by rememberUpdatedState(::finish)
+    // Like the notes (card 3950bd32): the swipe shows the button, the tap deletes.
+    SwipeRow(item.id, swiped, onSwiped, leading = null, trailing = listOf(SwipeAction(tr("Löschen"), Glyph.Trash, SWIPE_RED) { state.deleteItem(item) })) {
         Column(Modifier.background(colors.surface)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 CheckCircleIcon(doneFlag, accent, colors.tertiary, 26.dp, Modifier.clip(CircleShape).clickable {
@@ -256,16 +255,15 @@ private fun ItemRow(state: AppState, item: SyncObject, accent: Color, divider: B
                 })
                 Spacer(Modifier.width(12.dp))
                 if (editing) {
-                    val focus = remember { FocusRequester() }
+                    val focus = remember { FocusRequester() }; var focused by remember { mutableStateOf(false) }
                     BasicTextField(text, { text = it }, singleLine = true, textStyle = Type.body.copy(color = colors.label),
                         cursorBrush = SolidColor(accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
-                            editing = false
-                            if (text.isBlank()) sync.delete(item.id)
-                            else if (text != item.data.optString("text")) sync.update(item.id) { it.put("text", text.trim()); it.remove("category") }
+                            if (text.isBlank()) { editing = false; state.deleteItem(item) } else finish()
                         }),
-                        modifier = Modifier.weight(1f).focusRequester(focus))
+                        modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { if (it.isFocused) focused = true else if (focused) leave() })
+                    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { leave() } }
                     androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
                 } else {
                     Text(item.data.optString("text"), style = Type.body,

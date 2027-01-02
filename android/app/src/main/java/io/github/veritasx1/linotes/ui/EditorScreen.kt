@@ -1,6 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.logged
 
 import android.graphics.Bitmap
 import android.view.ViewGroup
@@ -10,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,11 +42,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -57,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.veritasx1.linotes.data.Keep
 import io.github.veritasx1.linotes.data.LinkPreview
+import io.github.veritasx1.linotes.data.Marks
+import io.github.veritasx1.linotes.data.Merge
 import io.github.veritasx1.linotes.data.Model
 import io.github.veritasx1.linotes.data.SyncObject
 import io.github.veritasx1.linotes.data.Vault
@@ -68,7 +74,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
-fun EditorScreen(state: AppState, noteId: String, revision: Long) {
+fun EditorScreen(state: AppState, noteId: String, revision: Long, heading: String? = null) {
     val colors = palette
     val sync = state.sync
     val context = LocalContext.current
@@ -78,6 +84,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
     var showFormat by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
+    var erasing by rememberSaveable { mutableStateOf(false) }
     var locking by remember { mutableStateOf<Boolean?>(null) }
     var styleTick by remember { mutableIntStateOf(0) }
     var sortChecked by remember { mutableStateOf(false) }
@@ -89,7 +96,8 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
     var footnotes by remember(noteId) { mutableStateOf<List<String>>(emptyList()) }
     var footnoteMenu by remember { mutableStateOf<FootnoteSpan?>(null) }
     var footnoteEdit by remember { mutableStateOf<FootnoteSpan?>(null) }
-    var footnoteNew by remember { mutableStateOf(false) }
+    var footnoteNew by rememberSaveable { mutableStateOf(false) }
+    var footnoteAt by rememberSaveable { mutableIntStateOf(0) }      // the window made anew puts the cursor at the start
     var recording by remember { mutableStateOf(false) }
     // The table being edited (its block as it is in the note).
     var tableEditing by remember { mutableStateOf<JSONObject?>(null) }
@@ -99,6 +107,9 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
     // Text typed after ">>" while the note choice is shown (null: no choice open).
     var linkQuery by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
+    var aliasing by rememberSaveable { mutableStateOf(false) }
+    var outline by remember { mutableStateOf<List<Triple<Int, Int, String>>?>(null) }
+    var marking by remember { mutableStateOf<List<Triple<Int, Int, String>>?>(null) }
     var viewportHeight by remember { mutableIntStateOf(0) }
     var editorTop by remember { mutableStateOf(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -129,8 +140,6 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         LaunchedEffect(Unit) { state.pop() }
         return
     }
-    val folder = sync.get(note.data.optString("folder"))
-    val backLabel = folder?.data?.optString("name") ?: tr("Notizen")
     val locked = note.data.has("enc")
     val trashed = note.data.has("trashed")
 
@@ -143,10 +152,10 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
             scope.launch {
                 val bitmap: Bitmap? = withContext(Dispatchers.IO) {
                     try {
-                        val bytes = sync.fetchFile(fileId, sync.get(noteId)?.share).readBytes()
-                        RichEditor.decodeImage(bytes).also { if (it == null) android.util.Log.w("LiNotes", tr("Bild nicht lesbar: {fileId} ({size} Bytes)", "fileId" to fileId, "size" to bytes.size)) }
+                        val bytes = sync.fetchFile(fileId, sync.get(noteId)?.share)
+                        RichEditor.decodeImage(bytes).also { if (it == null) logged("Picture not readable, ${bytes.size} bytes") }
                     } catch (error: Exception) {
-                        android.util.Log.w("LiNotes", tr("Bild nicht geladen: {fileId}", "fileId" to fileId), error)
+                        logged("Picture not loaded", error)
                         null
                     }
                 }
@@ -179,27 +188,71 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         }
     }
     val loadedBlocks = remember(noteId) { mutableStateOf<String?>(null) }
-    // "Claude hat geändert · 05:45 – die Änderungen sind markiert." (changes by others)
+    /** The same as the editor gives it back when nothing was typed. */
+    val shown = remember(noteId) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    // "Erika hat geändert · 05:45 – die Änderungen sind markiert." (changes by others)
     var activityNote by remember(noteId) { mutableStateOf<String?>(null) }
 
     fun currentBody(): JSONArray? {
         val current = sync.get(noteId) ?: return null
         if (current.evicted) return null
         if (current.data.has("enc")) {
-            val key = state.vaultKey ?: return null
-            return try { Vault.openBody(key, current.data.getJSONObject("enc")) } catch (error: Exception) { null }
+            if (state.vaultKey == null) return null
+            return try { state.openLocked(current.data) } catch (error: Exception) { null }
         }
         return Model.blocks(current)
+    }
+
+    /** Puts these blocks into the editor and remembers what it makes of them; the cursor stays where it was. */
+    fun show(blocks: JSONArray) {
+        val cursor = editor.selectionStart
+        loadedBlocks.value = blocks.toString()
+        editor.load((0 until blocks.length()).map { blocks.getJSONObject(it) })
+        shown.value = editor.toBlocks()
+        if (cursor > 0) editor.setSelection(cursor.coerceAtMost(editor.text?.length ?: 0))
     }
 
     fun save() {
         val current = sync.get(noteId) ?: return
         if (current.data.has("trashed") || current.evicted) return
         if (current.data.has("enc") && state.vaultKey == null) return
-        val blocks = JSONArray(editor.toBlocks())
-        val serialized = blocks.toString()
-        if (serialized == loadedBlocks.value) return
-        loadedBlocks.value = serialized
+        val typed = editor.toBlocks()
+        var blocks = JSONArray(typed)
+        if (blocks.toString() == JSONArray(shown.value).toString()) return
+        val before = JSONArray(loadedBlocks.value ?: return)
+        val now = currentBody()
+        if (now == null) {
+            // It cannot be opened any more with the key used here: the notes password was changed on another device (card 2ab6d7bd). What was
+            // typed stays as a copy, sealed with the key from before, which the new password opens too (frueher).
+            if (current.data.has("enc")) {
+                val mine = Merge.untouched(before, shown.value, typed)
+                sync.keepCopy(current, JSONObject(current.data.toString()).put("modified", Model.now())
+                    .put("enc", Vault.sealBody(state.vaultKey ?: return, mine)).put("title", Model.blocksTitle(mine)))
+                shown.value = typed
+                state.vaultKey?.let(sync::keepSpare)
+                state.lockOutdated()
+                if (state.vaultKey != null) state.lockAll()      // the password is the same: this note is damaged
+            }
+            return
+        }
+        var copy: JSONArray? = null
+        if (Merge.canonical(now) != Merge.canonical(before)) {
+            // Changed elsewhere while someone was typing here: put both together (card bb77f3d7). What cannot be combined stays as
+            // a copy of the note with the text typed here.
+            val mine = Merge.untouched(before, shown.value, typed)
+            val merged = Merge.merge("note", JSONObject().put("body", before), JSONObject().put("body", mine), JSONObject().put("body", now), "")
+            if (merged.copy) copy = mine
+            blocks = merged.data.getJSONArray("body")
+            show(blocks)
+        } else {
+            loadedBlocks.value = blocks.toString()
+            shown.value = typed
+        }
+        copy?.let { mine ->
+            val data = JSONObject(current.data.toString()).put("modified", Model.now())
+            if (data.has("enc")) data.put("enc", Vault.sealBody(state.vaultKey ?: return, mine)).put("title", Model.blocksTitle(mine)) else data.put("body", mine)
+            sync.keepCopy(current, data)
+        }
         val data = JSONObject(current.data.toString()).put("modified", Model.now())
         if (data.has("enc")) {
             val key = state.vaultKey ?: return
@@ -208,7 +261,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         } else {
             data.put("body", blocks)
         }
-        sync.put("note", data, current.share, current.id)
+        sync.putOver(noteId, current.data, data)
         sync.get(noteId)?.let { sync.rememberSeen(it, blocks) }
     }
 
@@ -216,6 +269,27 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
     DisposableEffect(noteId) {
         state.flushLocked = { if (sync.get(noteId)?.data?.has("enc") == true) save() }
         onDispose { state.flushLocked = null }
+    }
+
+    /** Move the heading [place] of the outline to the top of the screen. */
+    fun toHeading(place: Int, opening: Boolean = false) {
+        val start = editor.showHeading(place) ?: return
+        scope.launch {
+            // A note just opened, or a section just unfolded, is measured first: until then there is nowhere to go.
+            var frames = 0
+            do androidx.compose.runtime.withFrameNanos { } while (++frames < 60 &&
+                (!editor.isLaidOut || editor.isLayoutRequested || editor.layout.let { it == null || editor.height < it.height }))
+            androidx.compose.runtime.withFrameNanos { }
+            val layout = editor.layout ?: return@launch
+            val top = (editorTop + editor.totalPaddingTop + layout.getLineTop(layout.getLineForOffset(start.coerceAtMost(layout.text.length)))).toInt()
+            val target = (top - 12 * density.density).toInt().coerceAtLeast(0)
+            if (opening) scrollState.scrollTo(target) else scrollState.animateScrollTo(target)
+        }
+    }
+
+    fun showHeading(text: String, opening: Boolean = false) {
+        val found = editor.outline().firstOrNull { it.second > 0 && it.third == text }
+        if (found != null) toHeading(found.first, opening) else state.toastLater(tr("Die Überschrift „{text}“ gibt es in dieser Notiz nicht mehr.", "text" to text))
     }
 
     // Load the note (and reload it when it changes on another device).
@@ -229,8 +303,9 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         if (text != loadedBlocks.value) {
             val firstLoad = loadedBlocks.value == null
             val before = loadedBlocks.value
-            loadedBlocks.value = text
-            editor.load((0 until body.length()).map { body.getJSONObject(it) })
+            // Typed here a moment ago and not saved yet: combined with what came in, not overwritten by it (card bb77f3d7).
+            if (!firstLoad && JSONArray(editor.toBlocks()).toString() != JSONArray(shown.value).toString()) save()
+            else show(body)
             // Someone else's changes: since my last view when opening, right away while open.
             sync.get(noteId)?.let { current ->
                 val changes = when {
@@ -245,6 +320,8 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                 }
                 sync.rememberSeen(current, body)
             }
+            // Opened by a bookmark on a heading; renamed or gone since: the note begins at its top.
+            if (firstLoad && heading != null) showHeading(heading, opening = true)
             // A new, empty note starts with the keyboard open, like in Notes.
             if (firstLoad && body.length() <= 1 && body.optJSONObject(0)?.optString("x").isNullOrEmpty() && !trashed) {
                 editor.post {
@@ -289,7 +366,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                     val block = LinkPreview.block(url, found, reference)
                     withContext(Dispatchers.Main) { if (editor.isAttachedToWindow) editor.replaceUrlLine(url, block) }
                 } catch (error: Exception) {
-                    android.util.Log.i("LiNotes", tr("keine Link-Vorschau: {error}", "error" to error))
+                    logged("No link preview", error)
                 }
             }
         }
@@ -305,8 +382,8 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                 } else player.toggle()
             } else scope.launch {
                 try {
-                    val file = withContext(Dispatchers.IO) { sync.fetchFile(fileId, sync.get(noteId)?.share) }
-                    player.play(fileId, file)
+                    val sound = withContext(Dispatchers.IO) { sync.fetchFile(fileId, sync.get(noteId)?.share) }
+                    player.play(fileId, sound)
                     if (action == "seek") player.seek((player.length * fraction).toLong())
                 } catch (error: Exception) {
                     state.showToast(errorText(error))
@@ -316,8 +393,12 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         editor.loadWaveform = { fileId, done ->
             scope.launch {
                 val peaks = withContext(Dispatchers.IO) {
-                    runCatching { AudioNotes.waveform(sync.fetchFile(fileId, sync.get(noteId)?.share)) }
-                        .onFailure { android.util.Log.i("LiNotes", tr("keine Wellenform: {it}", "it" to it)) }.getOrNull()
+                    runCatching {
+                        val sound = sync.fetchFile(fileId, sync.get(noteId)?.share)
+                        AudioNotes.length(sound)?.let { editor.showLength(fileId, it) }
+                        AudioNotes.waveform(sound)
+                    }
+                        .onFailure { logged("No waveform", it) }.getOrNull()
                 }
                 done(peaks)
             }
@@ -329,12 +410,10 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                     val look = withContext(Dispatchers.IO) {
                         val source = sync.fetchFile(fileId, sync.get(noteId)?.share)
                         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        android.graphics.BitmapFactory.decodeFile(source.absolutePath, bounds)
+                        android.graphics.BitmapFactory.decodeByteArray(source, 0, source.size, bounds)
                         val mime = bounds.outMimeType ?: "image/jpeg"
-                        val folder = java.io.File(context.cacheDir, "attachments/" + fileId.substringAfter(":").take(12)).apply { mkdirs() }
-                        val target = java.io.File(folder, tr("Bild.") + (android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg"))
-                        source.copyTo(target, overwrite = true)
-                        LookFile(target, mime)
+                        val name = tr("Bild.") + (android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "jpg")
+                        LookFile(sync.attachments.show(fileId.substringAfter(":"), name, source), mime)
                     }
                     state.quickLook = look
                 } catch (error: Exception) {
@@ -355,8 +434,8 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                 if (player.playing == fileId) player.stop()
                 else scope.launch {
                     try {
-                        val file = withContext(Dispatchers.IO) { sync.fetchFile(fileId, sync.get(noteId)?.share) }
-                        player.play(fileId, file)
+                        val sound = withContext(Dispatchers.IO) { sync.fetchFile(fileId, sync.get(noteId)?.share) }
+                        player.play(fileId, sound)
                     } catch (error: Exception) {
                         state.showToast(errorText(error))
                     }
@@ -365,8 +444,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                 try {
                     val file = withContext(Dispatchers.IO) {
                         val source = sync.fetchFile(block.getString("f"), sync.get(noteId)?.share)
-                        val folder = java.io.File(context.cacheDir, "attachments/" + block.getString("f").substringAfter(":").take(12)).apply { mkdirs() }
-                        java.io.File(folder, java.io.File(block.optString("n", tr("Datei"))).name).also { source.copyTo(it, overwrite = true) }
+                        sync.attachments.show(block.getString("f").substringAfter(":"), java.io.File(block.optString("n", tr("Datei"))).name, source)
                     }
                     state.quickLook = LookFile(file, block.optString("m", "application/octet-stream"))
                 } catch (error: Exception) {
@@ -379,7 +457,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                 done(withContext(Dispatchers.IO) {
                     try {
                         val source = sync.fetchFile(block.getString("f"), sync.get(noteId)?.share)
-                        android.graphics.pdf.PdfRenderer(android.os.ParcelFileDescriptor.open(source, android.os.ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+                        sync.attachments.asFile(source) { file -> android.graphics.pdf.PdfRenderer(file).use { pdf ->
                             pdf.openPage(0).use { page ->
                                 val scale = 160f / maxOf(page.width, page.height)
                                 Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).also {
@@ -387,18 +465,20 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                                     page.render(it, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                 }
                             }
-                        }
+                        } }
                     } catch (error: Exception) {
-                        android.util.Log.w("LiNotes", tr("PDF-Vorschau nicht möglich"), error)
+                        logged("No PDF preview", error)
                         null
                     }
                 })
             }
         }
-        editor.onOpenNote = { id ->
+        editor.onOpenLink = state::openLink
+        editor.onOpenNote = { id, place ->
             val target = sync.get(id)
             if (target == null || target.data.has("trashed")) state.toastLater(tr("Die verlinkte Notiz gibt es nicht mehr."))
-            else { save(); state.push(Route.Editor(id)) }
+            else if (id == noteId && place != null) showHeading(place)
+            else { save(); state.push(Route.Editor(id, place)) }
         }
         onDispose {
             job?.cancel()
@@ -419,7 +499,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
 
     Column(Modifier.fillMaxSize().background(colors.plain)) {
         NavBar(
-            title = "", backLabel = backLabel, onBack = { save(); state.pop() }, background = colors.plain,
+            title = "", backLabel = backLabel(state, tr("Notizen")), onBack = { save(); state.pop() }, background = colors.plain,
             actions = {
                 if (!trashed && !locked) BarButton(Glyph.Share, tr("Teilen")) { save(); state.push(Route.Share(note.id)) }
                 // Like Apple: the open lock in an unlocked note locks it again right away.
@@ -473,8 +553,24 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         LaunchedEffect(imeBottom) { if (imeBottom > 0) { kotlinx.coroutines.delay(50); keepCaretVisible() } }
         // The format panel takes room below the text: keep the selection above it, without the
         // system's selection menu on top of the panel's buttons.
+        // It stands in the keyboard's place, like in Notes on the iPhone (card 5ee312db): a tap in the text only moves the cursor.
+        val input = remember { context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager }
+        var typing by remember { mutableStateOf(false) }
+        var cursorBefore by remember { mutableIntStateOf(0) }
+        fun openFormat() {
+            typing = imeBottom > 0; cursorBefore = editor.selectionEnd
+            editor.showSoftInputOnFocus = false
+            input.hideSoftInputFromWindow(editor.windowToken, 0)
+            showFormat = true
+        }
+        /** Who was typing, or has tapped in the text meanwhile, goes on typing. */
+        fun closeFormat() {
+            showFormat = false; editor.showSoftInputOnFocus = true
+            if (editor.hasFocus() && (typing || editor.selectionEnd != cursorBefore)) input.showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
         LaunchedEffect(showFormat) {
             editor.selectionMenuSuppressed = showFormat
+            editor.showSoftInputOnFocus = !showFormat
             if (showFormat) { kotlinx.coroutines.delay(80); keepCaretVisible() }
         }
         Column(Modifier.weight(1f).imePadding()) {
@@ -489,22 +585,26 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                 }
                 AndroidView({ editor }, Modifier.fillMaxWidth().onGloballyPositioned { editorTop = it.positionInParent().y })
                 if (footnotes.isNotEmpty()) FootnoteList(footnotes)
+                WaitingRows(state, noteId, "")
+                val linkedFrom = remember(revision, noteId) { Model.linkedFrom(sync.all("note"), noteId) }
+                if (linkedFrom.isNotEmpty()) LinkedFrom(linkedFrom) { save(); state.push(Route.Editor(it)) }
             }
             linkQuery?.let { query ->
                 val mention = editor.linkKind == "mention"
                 val choices = if (mention) editor.mentionPeople().filter { it.second.contains(query, ignoreCase = true) }
-                    .map { (id, name) -> Triple(id.toString(), name, "@$name") }
-                else Model.linkChoices(sync.all("note"), noteId, query).map { Triple(it.id, Model.title(it), Model.title(it)) }
+                    .map { (id, name) -> LinkChoice(id.toString(), name, "@$name") }
+                else (if ('#' in query) emptyList() else Model.linkChoices(sync.all("note"), noteId, query).map { LinkChoice(it.id, Model.title(it), Model.title(it)) }) +
+                    Model.headingChoices(sync.all("note"), query).map { LinkChoice(it.note.id, Model.title(it.note), it.heading, it.heading) }
                 LinkPanel(if (mention) tr("Person erwähnen") else tr("Mit Notiz verlinken"), if (mention) Glyph.Person else Glyph.Notes,
-                    if (mention) tr("Keine passende Person") else tr("Keine passende Notiz"), choices, onPick = { (id, title, _) ->
+                    if (mention) tr("Keine passende Person") else tr("Keine passende Notiz"), choices, onPick = { choice ->
                     linkQuery = null
-                    editor.finishLink(id, title)
+                    editor.finishLink(choice.id, choice.title, choice.heading)
                 }) { linkQuery = null; editor.finishLink(null, null) }
             }
-            if (showFormat) FormatPanel(editor, styleTick, pro = sync.proFeatures, onFootnote = { showFormat = false; footnoteNew = true },
-                onMath = { showFormat = false; JSONObject().put("t", "math").put("x", "").let { block -> editor.insertMath(block); mathEditing = block } }) { showFormat = false }
+            if (showFormat) FormatPanel(editor, styleTick, pro = sync.proFeatures, onFootnote = { showFormat = false; footnoteAt = editor.selectionStart.coerceAtLeast(0); footnoteNew = true },
+                onMath = { showFormat = false; JSONObject().put("t", "math").put("x", "").let { block -> editor.insertMath(block); mathEditing = block } }) { closeFormat() }
             if (!trashed) EditorToolbar(
-                onFormat = { showFormat = !showFormat },
+                onFormat = { if (showFormat) closeFormat() else openFormat() },
                 onChecklist = { editor.applyParagraph("check") },
                 // Like Apple: a 3×3 table, editing starts right away.
                 onTable = { Model.newTable().let { block -> editor.insertTable(block); tableEditing = block } },
@@ -533,7 +633,7 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
                 val folder = java.io.File(context.cacheDir, "reports").apply { mkdirs() }
                 java.io.File(folder, NotePdf.fileName(title)).also { file ->
                     NotePdf.write(blocks, header, file) { reference ->
-                        runCatching { RichEditor.decodeImage(sync.fetchFile(reference, share).readBytes()) }.getOrNull()
+                        runCatching { RichEditor.decodeImage(sync.fetchFile(reference, share)) }.getOrNull()
                     }
                 }
             }
@@ -545,10 +645,14 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         ActionSheet(null, buildList {
             if (trashed) {
                 add(SheetAction(tr("Wiederherstellen")) { restoreNote(state, note) })
-                add(SheetAction(tr("Endgültig löschen"), destructive = true) { sync.delete(note.id); state.pop() })
+                add(SheetAction(tr("Endgültig löschen"), destructive = true) { erasing = true })
             } else {
-                add(SheetAction(if (note.data.optBoolean("pinned")) tr("Lösen") else tr("Anheften")) { sync.update(note.id) { it.put("pinned", !it.optBoolean("pinned")) } })
+                add(SheetAction(if (note.data.optBoolean("pinned")) tr("Nicht mehr anheften") else tr("Anheften")) { state.change(note.id) { it.put("pinned", !it.optBoolean("pinned")) } })
+                add(markAction(state, note))
+                if (!locked && editor.outline().any { it.second > 0 }) add(SheetAction(tr("Überschrift merken …")) { marking = editor.outline().filter { it.second > 0 } })
                 add(SheetAction(tr("Verschieben …")) { moving = true })
+                if (sync.proFeatures && editor.outline().any { it.second > 0 }) add(SheetAction(tr("Gliederung …")) { outline = editor.outline() })
+                add(SheetAction(tr("Alternative Titel …")) { aliasing = true })
                 add(archiveAction(state, note))
                 if (!locked) add(templateAction(state, note))
                 if (!locked) add(SheetAction(tr("Teilen …")) { state.push(Route.Share(note.id)) })
@@ -561,20 +665,41 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
             }
         }) { showMenu = false }
     }
+    marking?.let { headings ->
+        ActionSheet(tr("Überschrift merken"), headings.distinctBy { it.third }.map { (_, rank, title) ->
+            val mark = Marks.heading(note.id, title)
+            SheetAction("\u2003".repeat(rank - 1) + title + if (isMarked(sync, mark)) " ✓" else "") { toggleMark(state, mark) }
+        }, leading = true) { marking = null }
+    }
+    // The headings of the note; one tapped is moved to the top of the screen.
+    outline?.let { headings ->
+        ActionSheet(tr("Gliederung"), headings.map { (place, rank, title) ->
+            SheetAction("\u2003".repeat((rank - 1).coerceAtLeast(0)) + title) {
+                toHeading(place)
+            }
+        }, leading = true) { outline = null }
+    }
+    if (aliasing) AlertDialog(tr("Alternative Titel"), tr("Weitere Namen für diese Notiz, durch Komma getrennt. Die Suche und „>>“ finden sie auch darunter.") +
+        if (locked) " " + tr("Sie bleiben sichtbar wie der Titel, auch solange die Notiz gesperrt ist.") else "",
+        tr("Sichern"), fields = listOf(AlertField(tr("z. B. Einkauf, Vorräte"), initial = Model.aliases(note).joinToString(", "))), onDismiss = { aliasing = false }) { values ->
+        aliasing = false
+        state.change(note.id) { Model.setAliases(it, values[0]) }
+    }
     if (moving) MoveSheet(state, note) { moving = false }
+    if (erasing) EraseQuestion(state, note, onDismiss = { erasing = false }) { state.pop() }
     if (keepChoice) {
         val current = note.data.optString("keep")
         ActionSheet(tr("Wie lange soll diese Notiz auf dem Handy bleiben?"),
             listOf(SheetAction(tr("Wie in den Einstellungen ({label})", "label" to (Keep.label(sync.keepDefault()))) + if (current.isEmpty()) " ✓" else "") {
-                sync.update(note.id) { it.remove("keep") }
+                state.change(note.id) { it.remove("keep") }
             }) + Keep.choices.map { (value, label) ->
-                SheetAction(label + if (value == current) " ✓" else "") { sync.update(note.id) { it.put("keep", value) } }
+                SheetAction(label + if (value == current) " ✓" else "") { state.change(note.id) { it.put("keep", value) } }
             }) { keepChoice = false }
     }
     locking?.let { lock -> LockFlow(state, note, lock) { locking = null; unlockedRevision++ } }
-    if (footnoteNew) AlertDialog(tr("Fußnote oder Quelle"), tr("An der Cursorstelle erscheint eine hochgestellte Nummer, der Text steht unter der Notiz und im PDF."),
-        confirm = tr("Einfügen"), fields = listOf(AlertField(tr("z. B. Müller, Gartenbau, 2020, S. 41"))), onDismiss = { footnoteNew = false }) { values ->
-        if (values[0].isNotBlank()) editor.insertFootnote(values[0])
+    if (footnoteNew && body != null) AlertDialog(tr("Fußnote oder Quelle"), tr("An der Cursorstelle erscheint eine hochgestellte Nummer, der Text steht unter der Notiz und im PDF."),
+        confirm = tr("Einfügen"), fields = listOf(AlertField(tr("z. B. Müller, Gartenbau, 2020, S. 41"), secret = locked)), onDismiss = { footnoteNew = false }) { values ->
+        if (values[0].isNotBlank()) { editor.setSelection(footnoteAt.coerceAtMost(editor.text?.length ?: 0)); editor.insertFootnote(values[0]) }
         footnoteNew = false
     }
     footnoteMenu?.let { span ->
@@ -584,52 +709,56 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         )) { footnoteMenu = null }
     }
     footnoteEdit?.let { span ->
-        AlertDialog(tr("Fußnote"), confirm = tr("Sichern"), fields = listOf(AlertField(tr("Text"), span.note)), onDismiss = { footnoteEdit = null }) { values ->
+        AlertDialog(tr("Fußnote"), confirm = tr("Sichern"), fields = listOf(AlertField(tr("Text"), span.note, secret = locked)), onDismiss = { footnoteEdit = null }) { values ->
             if (values[0].isNotBlank()) editor.editFootnote(span, values[0])
             footnoteEdit = null
         }
     }
     linkMenu?.let { block ->
-        ActionSheet(block.optString("dm").ifEmpty { block.optString("u") }, listOf(
+        ActionSheet(Links.address(block.optString("u")).take(200), listOf(
             SheetAction(tr("Im Browser öffnen")) {
-                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(block.optString("u")))) }
+                state.openLink(block.optString("u"))
             },
             SheetAction(tr("Nur als Adresse zeigen")) { editor.unlinkPreview(block) },
         )) { linkMenu = null }
     }
     if (photoMenu) {
         // Like Notes: take a photo or choose one.
-        fun insert(bytes: ByteArray, @Suppress("UNUSED_PARAMETER") mime: String) {
-            state.upload(tr("Foto"), bytes, note.share) { id ->
-                if (editor.isAttachedToWindow) editor.insertImage(id) else appendBlock(state, noteId, JSONObject().put("t", "image").put("f", id))
-            }
-        }
+        val place = AppState.Place(noteId, "", tr("Foto"))
+        fun insert(bytes: ByteArray, mime: String, onKept: () -> Unit = {}) =
+            state.attach(place, mime, bytes, state.blockFor(place, mime, bytes, photo = true), onKept) { id -> if (editor.isAttachedToWindow) { editor.insertImage(id); save() } }
         ActionSheet(null, listOf(
-            SheetAction(tr("Foto aufnehmen")) { state.takePhoto(::insert) },
-            SheetAction(tr("Aus Fotos wählen")) { state.pickImage(::insert) },
+            SheetAction(tr("Foto aufnehmen")) { state.takePhoto(place) { bytes, mime, onKept -> insert(bytes, mime, onKept) } },
+            SheetAction(tr("Aus Fotos wählen")) { state.pickImage { bytes, mime -> insert(bytes, mime) } },
             // Like Apple: attach a PDF or any other file (encrypted like photos).
             SheetAction(tr("Datei anhängen …")) {
                 state.pickFile { name, mime, bytes ->
-                    state.upload(name, bytes, note.share) { id ->
-                        val block = JSONObject().put("t", "file").put("f", id).put("n", name).put("m", mime).put("b", bytes.size)
-                        if (editor.isAttachedToWindow) editor.insertFile(block) else appendBlock(state, noteId, block)
+                    // Not of this screen: attaching goes on when the note is closed meanwhile.
+                    sync.launch {
+                        val length = if (mime.startsWith("audio/")) withContext(Dispatchers.IO) { AudioNotes.length(bytes) } else null
+                        withContext(Dispatchers.Main) {
+                            val file = AppState.Place(noteId, "", name)
+                            val block = state.blockFor(file, mime, bytes, photo = false).apply { length?.let { put("d", it) } }
+                            state.attach(file, mime, bytes, block) { id -> if (editor.isAttachedToWindow) { editor.insertFile(JSONObject(block.toString()).put("f", id)); save() } }
+                        }
                     }
                 }
             },
         )) { photoMenu = false }
     }
     mathEditing?.let { block ->
-        MathEditor(block, onDone = { changed ->
+        val before = remember { block }
+        MathEditor(block, onKeep = { now -> editor.replaceBlock(block, now); mathEditing = now; save() }, onDone = { changed ->
             editor.replaceBlock(block, changed)
             mathEditing = null
         }, onCancel = {
-            // A new formula left empty is not kept.
-            if (block.optString("x").isBlank()) editor.replaceBlock(block, null)
+            // A new formula left empty is not kept; what was only kept on leaving the app goes back.
+            if (before.optString("x").isBlank()) editor.replaceBlock(block, null) else if (block !== before) editor.replaceBlock(block, before)
             mathEditing = null
         })
     }
     tableEditing?.let { block ->
-        TableEditor(block) { changed ->
+        TableEditor(block, onKeep = { now -> editor.replaceTable(block, now); tableEditing = now; save() }) { changed ->
             editor.replaceTable(block, changed)
             tableEditing = null
         }
@@ -638,17 +767,18 @@ fun EditorScreen(state: AppState, noteId: String, revision: Long) {
         RecordDialog(
             onDone = { file, length ->
                 recording = false
-                scope.launch {
-                    val bytes = try {
-                        withContext(Dispatchers.IO) { file.readBytes().also { file.delete() } }
-                    } catch (error: Exception) {
-                        state.showToast(errorText(error))
+                // Not of this screen: it may be on its way out, and the recording exists only once.
+                sync.launch {
+                    val bytes = try { file.readBytes() } catch (error: Exception) {
+                        withContext(Dispatchers.Main) { state.showToast(errorText(error)) }
                         return@launch
                     }
-                    state.upload(file.name, bytes, note.share) { id ->
-                        val block = JSONObject().put("t", "file").put("f", id).put("n", file.name).put("m", AudioNotes.mime)
-                            .put("b", bytes.size).put("d", Math.round(length * 10) / 10.0)
-                        if (editor.isAttachedToWindow) editor.insertFile(block) else appendBlock(state, noteId, block)
+                    withContext(Dispatchers.Main) {
+                        val place = AppState.Place(noteId, "", file.name)
+                        val block = state.blockFor(place, AudioNotes.mime, bytes, photo = false).put("d", Math.round(length * 10) / 10.0)
+                        state.attach(place, AudioNotes.mime, bytes, block, onKept = { file.delete() }) { id ->
+                            if (editor.isAttachedToWindow) { editor.insertFile(JSONObject(block.toString()).put("f", id)); save() }
+                        }
                     }
                 }
             },
@@ -701,14 +831,30 @@ fun UnlockDialog(state: AppState, reason: String = tr("Gib dein Notizen-Passwort
     }
 }
 
+/** What is wrong with a new notes password, typed twice; null: nothing (f70ba693). */
+internal fun newPasswordProblem(new: String, again: String): String? = when {
+    new.length < Vault.MIN_LENGTH -> tr("Das Passwort muss mindestens 6 Zeichen haben.")
+    new != again -> tr("Die Passwörter stimmen nicht überein.")
+    else -> null
+}
+
 /** Lock or unlock a note, creating the notes password first if needed. */
 @Composable
 fun LockFlow(state: AppState, note: SyncObject, lock: Boolean, onDone: () -> Unit) {
     val sync = state.sync
     val scope = rememberCoroutineScope()
+    var problem by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
 
     fun perform() {
         val current = sync.get(note.id) ?: return onDone()
+        if (current.evicted) {          // only its title is here: first the whole note, then once more (fcd46610)
+            scope.launch {
+                val failed = withContext(Dispatchers.IO) { try { sync.complete(current); null } catch (error: Exception) { error } }
+                if (failed == null) perform() else { state.toastLater(errorText(failed)); onDone() }
+            }
+            return
+        }
+        if (lock == current.data.has("enc")) return onDone()          // already so, perhaps from another device
         val key = state.vaultKey ?: return onDone()
         val data = JSONObject(current.data.toString())
         if (lock) {
@@ -716,11 +862,15 @@ fun LockFlow(state: AppState, note: SyncObject, lock: Boolean, onDone: () -> Uni
             data.remove("body")
             data.put("enc", Vault.sealBody(key, body)).put("title", Model.blocksTitle(body)).put("modified", Model.now())
             sync.put("note", data, current.share, current.id)
+            sync.changeMarks { Marks.locked(it, current.id) }
             state.toastLater(tr("Notiz gesperrt"))
             // Locking hides the content right away.
             state.lockAll()
         } else {
-            val body = Vault.openBody(key, data.getJSONObject("enc"))
+            val body = try { state.openLocked(data) } catch (error: Exception) {
+                state.toastLater(tr("Diese Notiz lässt sich nicht öffnen. Es wurde nichts geändert."))
+                return onDone()
+            }
             data.remove("enc")
             data.remove("title")
             data.put("body", body)
@@ -737,16 +887,15 @@ fun LockFlow(state: AppState, note: SyncObject, lock: Boolean, onDone: () -> Uni
         state.vaultKey != null -> LaunchedEffect(Unit) { state.touchVault(); perform() }
         !state.hasVault() -> AlertDialog(
             tr("Notizen-Passwort festlegen"),
-            tr("Gesperrte Notizen werden auf dem Gerät mit diesem Passwort verschlüsselt – nicht einmal der Server kann sie lesen. ") +
-                tr("Vergisst du es, lassen sich gesperrte Notizen nicht wiederherstellen."),
+            tr("Gesperrte Notizen werden auf dem Gerät mit diesem Passwort verschlüsselt – nicht einmal der Server kann sie lesen. Vergisst du es, lassen sich gesperrte Notizen nicht wiederherstellen."),
             tr("Festlegen"),
             fields = listOf(AlertField(tr("Passwort"), password = true), AlertField(tr("Bestätigen"), password = true), AlertField(tr("Merkhilfe"))),
-            onDismiss = onDone,
+            problem = problem, onDismiss = onDone,
         ) { values ->
-            when {
-                values[0].length < 6 -> state.toastLater(tr("Mindestens 6 Zeichen."))
-                values[0] != values[1] -> state.toastLater(tr("Die Passwörter stimmen nicht überein."))
-                else -> scope.launch {
+            problem = newPasswordProblem(values[0], values[1])
+            if (problem == null && !busy) {
+                busy = true
+                scope.launch {
                     withContext(Dispatchers.Default) { state.createVault(values[0], values[2]) }
                     perform()
                 }
@@ -781,10 +930,13 @@ private fun EditorToolbar(onFormat: () -> Unit, onChecklist: () -> Unit, onTable
     }
 }
 
-/** After ">>": notes to link to, above the keyboard. Typing on filters the list. */
+/** [label]: what the row says; a heading has its note below. */
+private class LinkChoice(val id: String, val title: String, val label: String, val heading: String? = null)
+
+/** After ">>": notes and headings to link to, above the keyboard. Typing on filters the list. */
 @Composable
-private fun LinkPanel(heading: String, glyph: Glyph, empty: String, choices: List<Triple<String, String, String>>,
-                      onPick: (Triple<String, String, String>) -> Unit, onClose: () -> Unit) {
+private fun LinkPanel(heading: String, glyph: Glyph, empty: String, choices: List<LinkChoice>,
+                      onPick: (LinkChoice) -> Unit, onClose: () -> Unit) {
     val colors = palette
     Column(Modifier.fillMaxWidth().background(colors.background)) {
         HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
@@ -798,12 +950,13 @@ private fun LinkPanel(heading: String, glyph: Glyph, empty: String, choices: Lis
             if (choices.isEmpty()) Text(empty, style = Type.subheadline, color = colors.tertiary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             choices.forEachIndexed { index, choice ->
-                GroupRow(choice.third, glyph = glyph, chevron = false, divider = index < choices.lastIndex) { onPick(choice) }
+                GroupRow(choice.label, glyph = if (choice.heading != null) Glyph.ListLines else glyph, subtitle = choice.title.takeIf { choice.heading != null }, chevron = false, divider = index < choices.lastIndex) { onPick(choice) }
             }
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote: () -> Unit, onMath: () -> Unit = {}, onClose: () -> Unit) {
     val colors = palette
@@ -817,19 +970,21 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // With large type the rows get longer: the panel scrolls and leaves a third of the screen to the note.
+        Column(Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 2 / 3).dp).verticalScroll(rememberScrollState())) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((type, label, size, weight) in listOf(
                 Quad("title", tr("Titel"), 20, FontWeight.Bold), Quad("heading", tr("Überschrift"), 17, FontWeight.Bold),
                 Quad("subheading", tr("Unterüberschrift"), 15, FontWeight.SemiBold), Quad("body", tr("Text"), 15, FontWeight.Normal),
             )) {
                 val active = current == type
-                Text(label, fontSize = size.sp, fontWeight = weight, color = if (active) Color.White else colors.label, maxLines = 1,
+                Text(label, fontSize = size.sp, fontWeight = weight, color = if (active) onColor(colors.accent) else colors.label, maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (active) colors.accent else colors.surface)
-                        .clickable { editor.applyParagraph(type) }.padding(horizontal = 10.dp, vertical = 8.dp))
+                        .clickable { editor.applyParagraph(type) }.padding(horizontal = 8.dp, vertical = 8.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.clip(RoundedCornerShape(8.dp)).background(colors.surface)) {
                 for ((name, label) in listOf("b" to "B", "i" to "I", "u" to "U", "s" to "S")) {
                     val active = name in inline
@@ -837,7 +992,7 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
                         fontWeight = if (name == "b") FontWeight.Bold else FontWeight.Normal,
                         fontStyle = if (name == "i") FontStyle.Italic else FontStyle.Normal,
                         textDecoration = when (name) { "u" -> TextDecoration.Underline; "s" -> TextDecoration.LineThrough; else -> null },
-                        color = if (active) Color.White else colors.label,
+                        color = if (active) onColor(colors.accent) else colors.label,
                         modifier = Modifier.background(if (active) colors.accent else Color.Transparent)
                             .clickable { editor.toggleInline(name) }.padding(horizontal = 14.dp, vertical = 8.dp))
                 }
@@ -845,8 +1000,8 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
         }
         Spacer(Modifier.height(8.dp))
         // Highlight colors like in Apple's Notes; the active color is ringed, tapping it again removes it.
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Markieren"), fontSize = 15.sp, color = colors.label, modifier = Modifier.padding(end = 4.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("Markieren"), fontSize = 15.sp, color = colors.label, modifier = Modifier.padding(end = 4.dp).align(Alignment.CenterVertically))
             for ((name, rgb) in HIGHLIGHTS) {
                 val active = name in inline
                 Box(Modifier.size(30.dp).clip(RoundedCornerShape(15.dp))
@@ -861,8 +1016,8 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
         }
         Spacer(Modifier.height(8.dp))
         // Text color (like Apple: purple, pink, orange, mint, blue).
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Textfarbe"), fontSize = 15.sp, color = colors.label, modifier = Modifier.padding(end = 4.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(tr("Textfarbe"), fontSize = 15.sp, color = colors.label, modifier = Modifier.padding(end = 4.dp).align(Alignment.CenterVertically))
             for ((name, rgb) in TEXT_COLORS) {
                 val active = name in inline
                 Box(Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)).background(if (active) colors.fill else colors.surface)
@@ -878,33 +1033,47 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
         Spacer(Modifier.height(8.dp))
         // Font and paragraph alignment.
         val align = remember(tick) { editor.currentAlignment() }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((name, label, family) in listOf(Triple(null, tr("Standard"), FontFamily.Default), Triple("f:serif", tr("Serif"), FontFamily.Serif),
                 Triple("f:mono", tr("Mono"), FontFamily.Monospace))) {
                 val active = if (name == null) FONTS.keys.none { it in inline } else name in inline
-                Text(label, fontSize = 14.sp, fontFamily = family, color = if (active) Color.White else colors.label,
+                Text(label, fontSize = 14.sp, fontFamily = family, color = if (active) onColor(colors.accent) else colors.label,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (active) colors.accent else colors.surface)
-                        .clickable { editor.setFont(name) }.padding(horizontal = 9.dp, vertical = 8.dp))
+                        .clickable { editor.setFont(name) }.padding(horizontal = 7.dp, vertical = 8.dp))
             }
             for ((name, label) in listOf(null to tr("Links"), "center" to tr("Mitte"), "right" to tr("Rechts"))) {
                 val active = align == name
-                Text(label, fontSize = 14.sp, color = if (active) Color.White else colors.label,
+                Text(label, fontSize = 14.sp, color = if (active) onColor(colors.accent) else colors.label,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (active) colors.accent else colors.surface)
-                        .clickable { editor.setAlignment(name) }.padding(horizontal = 9.dp, vertical = 8.dp))
+                        .clickable { editor.setAlignment(name) }.padding(horizontal = 7.dp, vertical = 8.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((type, label) in listOf("bullet" to tr("• Liste"), "dash" to tr("– Liste"), "number" to tr("1. Liste"), "mono" to tr("Mono"), "quote" to tr("Zitat"))) {
                 val active = current == type
-                Text(label, fontSize = 14.sp, color = if (active) Color.White else colors.label,
+                Text(label, fontSize = 14.sp, color = if (active) onColor(colors.accent) else colors.label,
                     fontFamily = if (type == "mono") FontFamily.Monospace else FontFamily.Default,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (active) colors.accent else colors.surface)
                         .clickable { editor.applyParagraph(type) }.padding(horizontal = 9.dp, vertical = 8.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Note boxes (b51e91a0): once more takes the box away.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((type, label) in listOf("info" to tr("Info"), "tip" to tr("Tipp"), "warn" to tr("Warnung"), "ask" to tr("Frage"))) {
+                val active = current == type
+                Row(Modifier.clip(RoundedCornerShape(8.dp)).background(if (active) colors.accent else colors.surface)
+                    .clickable { editor.applyParagraph(type) }.padding(horizontal = 9.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.Canvas(Modifier.size(14.dp)) {
+                        drawContext.canvas.nativeCanvas.let { Hints.draw(it, type, size.width / 2, size.height / 2, size.width / 2, colors.dark) }
+                    }
+                    Text(label, fontSize = 14.sp, color = if (active) onColor(colors.accent) else colors.label, modifier = Modifier.padding(start = 6.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("Ausrücken"), fontSize = 14.sp, color = colors.label,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(colors.surface).clickable { editor.indent(-1) }.padding(horizontal = 10.dp, vertical = 8.dp))
             Text(tr("Einrücken"), fontSize = 14.sp, color = colors.label,
@@ -916,8 +1085,8 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
         // Profi-Funktionen only when switched on (Settings) – Tante Erna sees a calm panel.
         if (pro) {
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Code"), fontSize = 15.sp, color = colors.label, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(end = 4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("Code"), fontSize = 15.sp, color = colors.label, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(end = 4.dp).align(Alignment.CenterVertically))
                 for ((lang, label) in io.github.veritasx1.linotes.data.Syntax.LANGUAGES) {
                     Text(label, fontSize = 14.sp, color = colors.label, fontFamily = FontFamily.Monospace,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(colors.surface).clickable { editor.makeCode(lang) }
@@ -925,7 +1094,7 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("Fußnote / Quelle …"), fontSize = 14.sp, color = colors.label,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(colors.surface).clickable(onClick = onFootnote)
                         .padding(horizontal = 10.dp, vertical = 8.dp))
@@ -934,21 +1103,29 @@ private fun FormatPanel(editor: RichEditor, tick: Int, pro: Boolean, onFootnote:
                         .padding(horizontal = 10.dp, vertical = 8.dp))
             }
         }
+        }
     }
 }
 
 private data class Quad(val type: String, val label: String, val size: Int, val weight: FontWeight)
 
-/** An upload that finished after the note was closed: its block goes to the end of the note. */
-private fun appendBlock(state: AppState, noteId: String, block: JSONObject) {
-    val sync = state.sync
-    val current = sync.get(noteId) ?: return
-    if (current.data.has("enc") || current.data.has("trashed")) return
-    val data = JSONObject(current.data.toString())
-    val body = data.optJSONArray("body") ?: JSONArray()
-    body.put(block)
-    data.put("body", body).put("modified", Model.now())
-    sync.put("note", data, current.share, current.id)
+/** Under the note: "Verlinkt von", the notes that link here (a4cbb82d). */
+@Composable
+private fun LinkedFrom(notes: List<io.github.veritasx1.linotes.data.SyncObject>, onOpen: (String) -> Unit) {
+    val colors = palette
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 24.dp)) {
+        HorizontalDivider(Modifier.padding(horizontal = 20.dp).width(120.dp), 0.8.dp, colors.separator)
+        Text(tr("Verlinkt von"), style = Type.subheadline.copy(fontWeight = FontWeight.SemiBold), color = colors.label,
+            modifier = Modifier.padding(horizontal = 20.dp).padding(top = 8.dp))
+        notes.forEach { note ->
+            Row(Modifier.fillMaxWidth().clickable(onClickLabel = tr("Öffnen")) { onOpen(note.id) }.heightIn(min = 44.dp).padding(horizontal = 20.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                GlyphIcon(Glyph.Notes, colors.accentText, 18.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(Model.title(note), style = Type.body, color = colors.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
+    }
 }
 
 /** Under the note: "Fußnoten und Quellen", numbered like in the text. */

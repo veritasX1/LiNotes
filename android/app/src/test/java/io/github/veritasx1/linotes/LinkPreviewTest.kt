@@ -19,10 +19,20 @@ class LinkPreviewTest {
 </head><body>…</body></html>"""
     private val plain = "<html><head><title>  Nur   ein Titel </title><meta name=description content='Kurz'></head></html>"
 
+    /** Twin of the cases for leads_to: the stored name is never believed. */
+    @Test
+    fun nameOfTheRealAddress() {
+        for ((url, name) in mapOf("https://www.example.org/x" to "example.org", "https://example.org@example.net/x" to "example.net", "https://[" to "https://[",
+            "https://example.net\\@example.org" to "https://example.net\\@example.org", "file:///x" to "file:///x", "" to ""))
+            assertEquals(name, LinkPreview.leadsTo(org.json.JSONObject().put("u", url).put("dm", "Baumarkt")))
+        assertEquals("", LinkPreview.leadsTo(org.json.JSONObject().put("dm", "Baumarkt")))
+    }
+
     @Test
     fun preview() {
         assertEquals("https://example.org/a?b=1", LinkPreview.loneUrl("https://example.org/a?b=1"))
-        assertEquals("http://x.de", LinkPreview.loneUrl("  http://x.de  "))
+        assertEquals("https://x.de", LinkPreview.loneUrl("  https://x.de  "))
+        assertNull(LinkPreview.loneUrl("http://x.de"))      // not encrypted (card 6cf31f78)
         assertNull(LinkPreview.loneUrl("siehe https://x.de")); assertNull(LinkPreview.loneUrl("www.x.de"))
         assertNull(LinkPreview.loneUrl("ftp://x.de")); assertNull(LinkPreview.loneUrl(""))
         assertEquals("example.org", LinkPreview.domain("https://www.Example.org/x"))

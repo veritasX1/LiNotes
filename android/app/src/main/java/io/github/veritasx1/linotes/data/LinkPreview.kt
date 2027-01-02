@@ -15,7 +15,7 @@ import java.net.URL
  *  is stored encrypted in the note, other devices fetch nothing. Off unless switched on in the
  *  settings. The same rules as Ubuntu's linkpreview.py (LinkPreviewTest has its cases). */
 object LinkPreview {
-    private val LONE_URL = Regex("^\\s*(https?://[^\\s<>\"']+)\\s*$")
+    private val LONE_URL = Regex("^\\s*(https://[^\\s<>\"']+)\\s*$")
     private val META = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
     private val ATTRIBUTE = Regex("([a-zA-Z:_-]+)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))")
     private val TITLE = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -27,11 +27,15 @@ object LinkPreview {
 
     data class Found(val title: String, val description: String, val image: String, val site: String, val picture: ByteArray? = null)
 
-    /** The web address if the line holds nothing else (http/https only). */
+    /** The web address if the line holds nothing else (https only, card 6cf31f78: with http everybody on the way sees what is in the note). */
     fun loneUrl(text: String?): String? = text?.let { LONE_URL.find(it)?.groupValues?.get(1) }
 
     fun domain(url: String): String =
         (runCatching { URI(url).host }.getOrNull() ?: "").lowercase().removePrefix("www.")
+
+    /** What a card says about where it leads: always from the address that opens, never from the name stored with it (card ca99560c). Twin of
+     *  linkpreview.leads_to. */
+    fun leadsTo(block: org.json.JSONObject): String = block.optString("u").let { url -> domain(url).ifEmpty { url } }
 
     private fun clean(text: String) = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
 
@@ -66,7 +70,7 @@ object LinkPreview {
             connection.readTimeout = TIMEOUT
             connection.setRequestProperty("User-Agent", AGENT)
             connection.setRequestProperty("Accept", accept)
-            if (connection.url.protocol !in setOf("http", "https")) throw IllegalArgumentException(tr("kein Web-Link"))
+            if (connection.url.protocol != "https") throw IllegalArgumentException(tr("keine verschlüsselte Webseite (https)"))
             val type = connection.contentType.orEmpty()
             val buffer = ByteArrayOutputStream()
             connection.inputStream.use { input ->

@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipDescription
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -18,26 +17,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
-import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 
 /** Like iOS: press and hold, then release = context menu (onLongClick); press, hold and
  *  move = drag `payload` ("<kind>:<id>") somewhere, e.g. onto a folder. Taps stay with
- *  the clickable before this modifier. */
-@Suppress("DEPRECATION")
-@OptIn(ExperimentalFoundationApi::class)
+ *  the clickable before this modifier.
+ *  The drag is started here and not by Compose's dragAndDropSource: in Compose 1.7 that one ends the app when the density changes
+ *  while it is shown, e.g. by Android's font size (card 097d8967; mended in 1.8). */
 @Composable
 fun Modifier.holdToDrag(payload: String, onLongClick: (() -> Unit)?): Modifier {
     val menu by rememberUpdatedState(onLongClick)
-    val shadow = palette.accent.copy(alpha = 0.35f)
-    // The drag shadow is drawn here: the default one records the content into a picture
-    // that is not redrawn when e.g. a thumbnail inside finishes loading (empty previews).
-    return dragAndDropSource(drawDragDecoration = {
-        drawRoundRect(shadow, cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()))
-    }) {
+    val dragged by rememberUpdatedState(payload)
+    val shadow by rememberUpdatedState(palette.accent.copy(alpha = 0.35f).toArgb())
+    val view = LocalView.current
+    return pointerInput(view) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
@@ -51,12 +50,22 @@ fun Modifier.holdToDrag(payload: String, onLongClick: (() -> Unit)?): Modifier {
                 }
                 if ((change.position - press.position).getDistance() > viewConfiguration.touchSlop) {
                     change.consume()
-                    startTransfer(DragAndDropTransferData(ClipData.newPlainText("linotes", payload)))
+                    view.startDragAndDrop(ClipData.newPlainText("linotes", dragged), DragShadow(size.width, size.height, 10.dp.toPx(), shadow), null, 0)
                     break
                 }
             }
         }
     }
+}
+
+/** A plain rounded area as large as the row, held in its middle. Not a picture of the content: that one
+ *  stayed empty while e.g. a thumbnail inside was still loading. */
+private class DragShadow(private val width: Int, private val height: Int, private val corner: Float, color: Int) : android.view.View.DragShadowBuilder() {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+    override fun onProvideShadowMetrics(size: android.graphics.Point, touch: android.graphics.Point) {
+        size.set(maxOf(1, width), maxOf(1, height)); touch.set(size.x / 2, size.y / 2)
+    }
+    override fun onDrawShadow(canvas: android.graphics.Canvas) = canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), corner, corner, paint)
 }
 
 /** Highlights while something acceptable is dragged over it; onDrop(payload) moves it. */

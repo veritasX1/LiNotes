@@ -29,10 +29,14 @@ def png():
 
 def main():
     assert linkpreview.lone_url("https://example.org/a?b=1") == "https://example.org/a?b=1"
-    assert linkpreview.lone_url("  http://x.de  ") == "http://x.de"
+    assert linkpreview.lone_url("  https://x.de  ") == "https://x.de" and linkpreview.lone_url("http://x.de") is None
     assert linkpreview.lone_url("siehe https://x.de") is None and linkpreview.lone_url("www.x.de") is None
     assert linkpreview.lone_url("ftp://x.de") is None and linkpreview.lone_url("") is None
     assert linkpreview.domain("https://www.Example.org/x") == "example.org"
+    for url, name in {"https://www.example.org/x": "example.org", "https://example.org@example.net/x": "example.net", "https://[": "https://[",
+                      "file:///x": "file:///x", "": "", "\u202efile:///x\n": "file:///x", "https://exam\u200bple.org/x": "example.org"}.items():
+        assert linkpreview.leads_to({"u": url, "dm": "Baumarkt"}) == name, url
+    assert linkpreview.leads_to({"dm": "Baumarkt"}) == ""
 
     found = linkpreview.parse(OG, "https://shop.example.org/gartenhaus")
     assert found == {"title": "Gartenhaus & Werkzeug", "description": "Alles für den Garten",
@@ -60,6 +64,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
 
+    linkpreview._is_https = lambda url: url.startswith(base)   # the small test server has no certificate
     result = linkpreview.fetch(base + "/seite")
     assert result["title"] == "Gartenhaus & Werkzeug" and result["image"] == base + "/bild.png"
     import gi

@@ -1,6 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.i18n.trn
 
 import io.github.veritasx1.linotes.data.SyncEngine
 import io.github.veritasx1.linotes.data.SyncObject
@@ -53,7 +54,7 @@ fun folderPath(sync: SyncEngine, folder: SyncObject): String {
     var current: SyncObject? = folder
     var guard = 0
     while (current != null && guard++ < 32) {
-        names.add(current.data.optString("name", tr("Ordner")))
+        names.add(current.data.optString("name", trn("Ordner", "Ordner", 1)))
         current = folderParent(sync, current)?.let { sync.get(it) }
     }
     return names.reversed().joinToString(" › ")
@@ -71,8 +72,8 @@ fun MoveToFolderSheet(state: AppState, obj: SyncObject, onDone: () -> Unit) {
     fun move(target: SyncObject?) = moveObjectTo(state, obj.id, target?.id)
     ActionSheet(tr("„{name}“ verschieben nach", "name" to (obj.data.optString("name"))), buildList {
         if (current != null) add(SheetAction(if (isFolder) tr("Oberste Ebene") else tr("Kein Ordner")) { move(null) })
-        targets.forEach { target -> add(SheetAction(folderPath(sync, target) + if (target.share != null) " (geteilt)" else "") { move(target) }) }
-    }, onDone)
+        targets.forEach { target -> add(SheetAction(folderLabel(sync, target)) { move(target) }) }
+    }, onDismiss = onDone)
 }
 
 /** Lists or boards grouped by folder: (folder or null, items), unfiled first. */
@@ -89,14 +90,16 @@ fun moveNoteTo(state: AppState, noteId: String, folderId: String) {
     val folder = sync.get(folderId)?.takeIf { it.kind == "folder" } ?: return
     if (note.data.optString("folder") == folderId) return
     when {
-        folder.share != null && note.data.has("enc") -> state.toastLater(tr("Gesperrte Notizen können nicht geteilt werden."))
+        folder.share != null && io.github.veritasx1.linotes.data.Model.isLocked(note) -> state.toastLater(tr("Gesperrte Notizen können nicht geteilt werden."))
         folder.share != note.share && note.owner != sync.userId -> state.toastLater(tr("Nur wer die Notiz erstellt hat, kann sie verschieben."))
-        else -> sync.launch {
-            val current = sync.get(noteId) ?: return@launch
-            val data = if (folder.share != current.share) sync.rekeyFiles(current, folder.share) else JSONObject(current.data.toString())
-            data.put("folder", folder.id)
-            sync.put("note", data, folder.share, current.id)
-            state.toastLater(tr("Nach „{name}“ verschoben", "name" to (folder.data.optString("name"))))
+        else -> {
+            val name = "name" to folder.data.optString("name")
+            fun move() {
+                sync.launch { state.toastLater(try { sync.moveNote(noteId, folder); tr("Nach „{name}“ verschoben", name) } catch (error: Exception) { errorText(error) }) }
+            }
+            if (sync.losesByMoving(noteId, folderId)) state.askFirst(io.github.veritasx1.linotes.data.Model.title(note),
+                tr("Das hast du einzeln geteilt. Im Ordner „{name}“ sieht es nur, wer auch den Ordner sieht.", name), tr("Verschieben")) { move() }
+            else move()
         }
     }
 }
@@ -116,11 +119,22 @@ fun moveObjectTo(state: AppState, objectId: String, folderId: String?) {
         return
     }
     // Into or out of a shared folder everything inside is re-encrypted – runs in the background.
-    sync.launch {
-        sync.moveToFolder(objectId, folderId)
-        state.toastLater(tr("Verschoben"))
+    fun move() {
+        sync.launch {
+            state.toastLater(try {
+                val locked = sync.shareAfterMove(obj, folderId) != null && sync.lockedInside(objectId) > 0
+                sync.moveToFolder(objectId, folderId)
+                if (locked) tr("Verschoben – gesperrte Notizen darin bleiben privat") else tr("Verschoben")
+            } catch (error: Exception) { errorText(error) })
+        }
     }
+    if (obj.kind == "folder" && sync.losesInsideByMoving(objectId, folderId)) state.askFirst(obj.data.optString("name"), losesInsideText(), tr("Verschieben")) { move() }
+    else if (folderId != null && sync.losesByMoving(objectId, folderId)) state.askFirst(obj.data.optString("name"),
+        tr("Das hast du einzeln geteilt. Im Ordner „{name}“ sieht es nur, wer auch den Ordner sieht.", "name" to sync.get(folderId)?.data?.optString("name").orEmpty()), tr("Verschieben")) { move() }
+    else move()
 }
+
+fun losesInsideText() = tr("In diesem Ordner hast du schon etwas einzeln geteilt. Wer den Ordner nicht sieht, kann es danach nicht mehr öffnen.")
 
 /** Something dropped onto a folder (folderId) or onto "out of any folder" (null). */
 fun dropOnFolder(state: AppState, payload: String, folderId: String?) {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Testfassung (.debug): Shortcut muss die TEST-App öffnen, nie Olafs echte LiNotes (Richard 21.10.).
+<!-- Testfassung (.debug): Shortcut muss die TEST-App öffnen, nie die echte LiNotes.
      Überschreibt main/res/xml/shortcuts.xml nur im Debug-Build. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut

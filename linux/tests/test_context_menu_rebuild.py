@@ -80,6 +80,7 @@ class TestApp(LiNotesApplication):
         def done():
             assert engine.get(notes[1]["id"])["data"].get("trashed")
             print("ok – Löschen und Entwicklungsprojekt über das Kontextmenü, ohne Hänger")
+            self.checked = True
             self.quit()
             return False
 
@@ -92,4 +93,10 @@ if __name__ == "__main__":
     threading.Thread(target=watchdog, daemon=True).start()
     app = TestApp()
     app.set_application_id("io.github.veritasx1.LiNotesTest")
-    raise SystemExit(app.run([]))
+    failed = []  # an error in one of the steps is printed by GLib only, the next ones went on (card 090118de)
+    sys.excepthook = lambda *error: (failed.append(error), sys.__excepthook__(*error))
+    code = app.run([])
+    if failed or not getattr(app, "checked", False):
+        print("FEHLER: die Prüfung ist nicht ohne Fehler zu Ende gelaufen", flush=True)
+        code = code or 1
+    raise SystemExit(code)

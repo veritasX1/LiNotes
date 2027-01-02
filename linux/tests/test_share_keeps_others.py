@@ -35,7 +35,7 @@ def readable(e, identity, uid, obj_id):
 
 def main():
     e = sync.SyncEngine()
-    e.start_local("Olaf")
+    e.start_local("Otto")
     people = {BERND: e2e.Identity(), CARLA: e2e.Identity()}
     for uid, identity in people.items():
         e.state["users"].append({"id": uid, "username": f"u{uid}", "name": f"P{uid}", "identity": identity.public})
@@ -102,7 +102,7 @@ def main():
     assert not e.follow_moved_shares()
 
     # Card 67a81d2c: someone else's board cannot be shared from here – refused, not reported as „geteilt“.
-    foreign_board = e.put("board", {"name": "Olafs Board"}, notify=False)
+    foreign_board = e.put("board", {"name": "Ottos Board"}, notify=False)
     e.plain[foreign_board["id"]]["owner"] = BERND
     try:
         e.set_sharing(foreign_board["id"], [CARLA])

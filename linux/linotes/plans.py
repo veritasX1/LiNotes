@@ -21,6 +21,7 @@ The same rules are in Android's Plans.kt (PlanTest has the same cases as tests/t
 """
 
 import datetime
+from . import dates
 from .i18n import _
 
 WEEKDAYS = [_("Mo"), _("Di"), _("Mi"), _("Do"), _("Fr"), _("Sa"), _("So")]
@@ -44,11 +45,11 @@ def monday(date):
 
 
 def short_date(date):
-    """05.10. · 10/5 · 05/10 – as each language writes a short date."""
-    from .i18n import language
-    if language() == "en":
+    """05.10. · 05/10, in America 10/5 – as each language writes a short date."""
+    from .dates import style
+    if style() == "en-US":
         return f"{date.month}/{date.day}"
-    if language() == "fr":
+    if style() in ("en", "fr"):
         return date.strftime("%d/%m")
     return date.strftime("%d.%m.")
 
@@ -327,8 +328,8 @@ def text_rows(plan, today=None):
         for task in plan.get("tasks") or []:
             span = task_span(task)
             if span:
-                lines.append([task.get("x", "") + (" ◆" if task.get("m") else ""), span[0].strftime("%d.%m.%Y"),
-                              span[1].strftime("%d.%m.%Y")])
+                lines.append([task.get("x", "") + (" ◆" if task.get("m") else ""), dates.full(span[0]),
+                              dates.full(span[1])])
         return lines
     rows = plan.get("rows") or [""]
     lines = [[""] + column_labels(plan, today)]

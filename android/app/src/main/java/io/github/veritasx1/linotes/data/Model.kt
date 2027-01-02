@@ -34,7 +34,7 @@ object Model {
 
     /** A copy of the blocks with {{Datum}}, {{Uhrzeit}}, {{Wochentag}} filled in; formatting spans move with the text. */
     fun fillTemplate(blocks: List<JSONObject>, now: java.time.LocalDateTime): List<JSONObject> {
-        val values = mapOf("Datum" to "%02d.%02d.%d".format(now.dayOfMonth, now.monthValue, now.year),
+        val values = mapOf("Datum" to Dates.full(now.toLocalDate()),
             "Uhrzeit" to "%02d:%02d".format(now.hour, now.minute), "Wochentag" to WEEKDAY_NAMES[now.dayOfWeek.value - 1])
         return blocks.map { original ->
             val block = JSONObject(original.toString())
@@ -81,9 +81,9 @@ object Model {
     /** In the archive (notes, lists, boards, plans) – a mark on the object, so for everyone it is shared with. */
     fun archived(obj: SyncObject?): Boolean = obj?.data?.has("archived") == true
 
-    fun setArchived(sync: SyncEngine, id: String, on: Boolean) {
-        sync.update(id) { if (on) it.put("archived", now()) else it.remove("archived") }
-    }
+    fun setArchived(data: org.json.JSONObject, on: Boolean) { if (on) data.put("archived", now()) else data.remove("archived") }
+
+    fun setArchived(sync: SyncEngine, id: String, on: Boolean) { sync.update(id) { setArchived(it, on) } }
 
     /** Everything a card can be found by: id, title, notes, impact, verification, version, commits,
      *  file and evidence names, the person in charge – lower case (the same as model.card_search_text). */
@@ -98,7 +98,7 @@ object Model {
     }
     /**
      * Card comments ("[Name dd.mm. HH:MM] text", as linotes-cli and the team write them): each person's head in the
-     * colour the board gives them (Olaf 07.10., way C, card 8f29c4b8). Only shown – the notes stay plain text.
+     * colour the board gives them (way C, card 8f29c4b8). Only shown – the notes stay plain text.
      * Keys as the text colours of notes, plus a dark yellow; without any the board looks as before. Twin of Ubuntu's.
      */
     val COMMENT_COLORS = linkedMapOf("purple" to 0xFF9B51E0, "pink" to 0xFFE0457F, "orange" to 0xFFE07A00,
@@ -137,11 +137,13 @@ object Model {
     }
 
 
-    private val tagPattern = Regex("(?<![\\w#])#(\\p{L}[\\p{L}\\p{N}_-]{0,40})")
+    /** Levels with "/" (3644f8a0): #projekt/linotes. Same as TAG in Ubuntu's model.py. */
+    private val tagPattern = Regex("(?<![\\w#/])#(\\p{L}[\\p{L}\\p{N}_-]{0,40}(?:/[\\p{L}\\p{N}_-]{1,40})*)")
 
     fun blocks(note: SyncObject): JSONArray = note.data.optJSONArray("body") ?: JSONArray()
 
-    fun isLocked(note: SyncObject) = note.data.has("enc")
+    /** Also when only its title is on the phone: a locked note has no preview, every other one does. */
+    fun isLocked(note: SyncObject) = note.data.has("enc") || note.evicted && !note.data.has("preview")
 
     fun blocksTitle(blocks: JSONArray): String {
         for (index in 0 until blocks.length()) {
@@ -185,6 +187,34 @@ object Model {
     /** The note id of a note link span ("n:<id>"), otherwise null. */
     fun linkTarget(spanName: String): String? = if (spanName.startsWith(NOTE_LINK)) spanName.substring(NOTE_LINK.length) else null
 
+    /** A link to a heading (694eaa2d): on the same stretch as the note link lies a second span with the text of the heading.
+     *  Older versions do not know it and open the note at its top. */
+    const val HEADING_LINK = "nh:"
+
+    /** The heading a note link from [start] to [end] leads to, null: the note itself. */
+    fun headingOf(spans: JSONArray, start: Int, end: Int): String? = (0 until spans.length()).firstNotNullOfOrNull { index ->
+        spans.optJSONArray(index)?.takeIf { it.optInt(0) == start && it.optInt(1) == end && it.optString(2).startsWith(HEADING_LINK) }
+            ?.optString(2)?.substring(HEADING_LINK.length)?.ifEmpty { null }
+    }
+
+    fun linkText(title: String, heading: String?) = if (heading == null) title else "$title › $heading"
+
+    class HeadingChoice(val note: SyncObject, val heading: String)
+
+    /** Headings offered after typing ">>": from two letters on those that contain them; "Reise#Pack" looks for "Pack" in the
+     *  notes called "Reise". What is locked is not offered. */
+    fun headingChoices(notes: List<SyncObject>, query: String, limit: Int = 8): List<HeadingChoice> {
+        val part = query.substringAfter('#', query).trim().lowercase()
+        val within = if ('#' in query) query.substringBefore('#').trim().lowercase() else ""
+        if ('#' !in query && part.length < 2) return emptyList()
+        return notes.asSequence().filter { !it.data.has("trashed") && !isLocked(it) && (within.isEmpty() || within in title(it).lowercase() || aliases(it).any { name -> within in name.lowercase() }) }
+            .sortedByDescending { modified(it) }.flatMap { note ->
+                val body = blocks(note)
+                (0 until body.length()).asSequence().mapNotNull { body.optJSONObject(it) }.filter { it.optString("t") == "heading" || it.optString("t") == "subheading" }
+                    .map { it.optString("x").trim() }.filter { it.isNotEmpty() && part in it.lowercase() }.distinct().map { HeadingChoice(note, it) }
+            }.take(limit).toList()
+    }
+
     /** Note links show the current title of the linked note (like Apple's Notes); a gone
      *  note (titleOf returns null) keeps the old text. Returns the block itself if nothing changed. */
     const val MENTION = "m:"
@@ -213,7 +243,7 @@ object Model {
             val start = span.optInt(0).coerceIn(0, text.length)
             val end = span.optInt(1).coerceIn(start, text.length)
             val title = when {
-                target != null -> titleOf(target)
+                target != null -> titleOf(target)?.let { linkText(it, headingOf(spans, span.optInt(0), span.optInt(1))) }
                 person != null -> nameOf(person)?.takeIf { it != "?" }?.let { "@$it" }
                 else -> null
             } ?: continue
@@ -242,9 +272,29 @@ object Model {
     /** Notes offered after typing ">>": newest first, filtered by the typed text. */
     fun linkChoices(notes: List<SyncObject>, exclude: String?, query: String, limit: Int = 8): List<SyncObject> {
         val needle = query.trim().lowercase()
-        return notes.filter { it.id != exclude && !it.data.has("trashed") && (needle.isEmpty() || needle in title(it).lowercase()) }
+        return notes.filter { it.id != exclude && !it.data.has("trashed") && (needle.isEmpty() || needle in title(it).lowercase() || aliases(it).any { name -> needle in name.lowercase() }) }
             .sortedByDescending { modified(it) }.take(limit)
     }
+
+    // Other names a note is found by (40fa387d): "aliases", a list of texts.
+    private const val ALIASES_MAX = 10
+    private const val ALIAS_LENGTH = 80
+
+    private fun cleanAliases(names: Sequence<String>): List<String> =
+        names.map { it.replace(Regex("\\s+"), " ").trim().take(ALIAS_LENGTH).trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(ALIASES_MAX).toList()
+
+    fun aliases(note: SyncObject): List<String> =
+        note.data.optJSONArray("aliases")?.let { list -> cleanAliases((0 until list.length()).asSequence().mapNotNull { list.opt(it) as? String }) }.orEmpty()
+
+    /** The names as typed, with commas between them; none: the note has no such field. */
+    fun setAliases(data: JSONObject, typed: String) {
+        val names = cleanAliases(typed.splitToSequence(',', '\n'))
+        if (names.isEmpty()) data.remove("aliases") else data.put("aliases", JSONArray(names))
+    }
+
+    /** Is the note found by [query]: in its text, its title or its other names? */
+    fun noteMatches(note: SyncObject, query: String): Boolean =
+        text(note).contains(query, true) || title(note).contains(query, true) || aliases(note).any { it.contains(query, true) }
 
     fun text(note: SyncObject): String {
         val body = blocks(note)
@@ -255,6 +305,34 @@ object Model {
         if (isLocked(note)) return emptySet()
         return tagPattern.findAll(text(note)).map { it.groupValues[1].lowercase() }.toSet()
     }
+
+    /** Is [tag] the tag [wanted] or one below it? #projekt has #projekt/linotes in it, but not #projekte. */
+    fun tagWithin(tag: String, wanted: String) = tag == wanted || tag.startsWith("$wanted/")
+
+    /** The tags as a tree: each top level with everything below it, sorted. A top level nobody wrote by itself is there all the same. */
+    fun tagTree(tags: Set<String>): List<Pair<String, List<String>>> = tags.groupBy { it.substringBefore("/") }.toSortedMap().map { (top, all) ->
+        // the levels in between, too: #a/b/c alone gives a, a/b, a/b/c
+        top to all.flatMap { tag -> tag.indices.filter { tag[it] == '/' }.map { tag.substring(0, it) } + tag }.filter { it != top }.toSortedSet().toList()
+    }
+
+    /** The note for [day] (34ea608b): known by its field "day", so it stays the one for the day whatever its title becomes. Only
+     *  my own counts, somebody else's in a shared folder does not. */
+    fun dayNote(notes: List<SyncObject>, day: LocalDate, userId: Int): SyncObject? = notes
+        .filter { it.data.optString("day") == day.toString() && !it.data.has("trashed") && it.owner == userId }
+        .minByOrNull { it.data.optDouble("created", 0.0) }
+
+    /** The same id on all my devices: two that start the day without a connection end up with one note. */
+    fun dayId(day: LocalDate, userId: Int) = "day-$userId-$day"
+
+    /** The notes that link to [noteId] with ">>", newest first (a4cbb82d). Locked notes and ones in the trash say nothing. */
+    fun linkedFrom(notes: List<SyncObject>, noteId: String): List<SyncObject> = notes.filter { note ->
+        note.id != noteId && !note.data.has("trashed") && !isLocked(note) && blocks(note).let { body ->
+            (0 until body.length()).any { index ->
+                val spans = body.optJSONObject(index)?.optJSONArray("s") ?: return@any false
+                (0 until spans.length()).any { linkTarget(spans.optJSONArray(it)?.optString(2).orEmpty()) == noteId }
+            }
+        }
+    }.sortedByDescending { modified(it) }
 
     // --- tables (like Apple's): {"t": "table", "r": [["A", "B"], ["C", "D"]], "x": "A | B\nC | D"} ---
     // "x" is the same as plain text for search, previews and older versions. Same as Ubuntu's model.py.
@@ -323,6 +401,18 @@ object Model {
 
     val NOTE_SORTS = listOf("modified" to tr("Bearbeitungsdatum"), "created" to tr("Erstellungsdatum"), "title" to tr("Titel"))
 
+    /** How a board shows its cards (2df5d14f): its field "sort", missing means their own order. That order is never touched. Same as Ubuntu's model.py. */
+    val CARD_SORTS = listOf("" to tr("Eigene Reihenfolge"), "priority" to tr("Nach Priorität sortieren"), "due" to tr("Nach Fälligkeit sortieren"))
+
+    fun sortCards(cards: List<SyncObject>, sort: String): List<SyncObject> {
+        val own = cards.sortedBy { it.data.optDouble("order", 0.0) }
+        return when (sort) {
+            "priority" -> own.sortedBy { listOf("hoch", "mittel", "niedrig").indexOf(it.data.optString("priority")).let { at -> if (at < 0) 3 else at } }
+            "due" -> own.sortedBy { card -> card.data.optString("due").takeIf { runCatching { LocalDate.parse(it) }.isSuccess } ?: "9999-99-99" }
+            else -> own
+        }
+    }
+
     class Sorted(val note: SyncObject, val group: String, val stamp: Double)
 
     /** Like Apple (and linux/linotes/model.py sort_notes): pinned first, then edit date,
@@ -359,7 +449,7 @@ object Model {
             delta <= 0 -> moment.format(DateTimeFormatter.ofPattern("HH:mm"))
             delta == 1L -> tr("Gestern")
             delta < 7 -> weekdays[moment.dayOfWeek.value - 1]
-            else -> moment.format(DateTimeFormatter.ofPattern("dd.MM.yy"))
+            else -> Dates.compact(moment.toLocalDate())
         }
     }
 

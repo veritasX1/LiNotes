@@ -4,6 +4,19 @@ set -e
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
 APP_ID=io.github.veritasx1.LiNotes
+# What LiNotes needs from Ubuntu (card 6a026563, the same list as in README.md). Nothing is installed here, it is only named.
+PACKAGES="python3-gi python3-gi-cairo python3-cairo python3-cryptography gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-secret-1 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good poppler-utils gtk-update-icon-cache"
+MISSING=""
+if command -v dpkg-query >/dev/null 2>&1; then
+  for package in $PACKAGES; do
+    case "$(dpkg-query -W -f '${db:Status-Status}' "$package" 2>/dev/null)" in installed*) ;; *) MISSING="$MISSING $package" ;; esac
+  done
+fi
+if [ -n "$MISSING" ]; then
+  echo "Es fehlen Pakete aus Ubuntu, LiNotes ist noch nicht installiert. Bitte zuerst:" >&2
+  echo "  sudo apt install$MISSING" >&2
+  exit 1
+fi
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/icons/hicolor/scalable/apps"
 cat > "$HOME/.local/bin/linotes" <<SCRIPT

@@ -50,6 +50,7 @@ def create_app(data_dir=None):
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD + 1024 * 1024
     store = Store(data_dir or os.environ.get("LINOTES_DATA", "./data"))
     app.store = store
+    store.begin_epoch()
     login_failures = Limiter(10, 900)
     link_requests_ip = Limiter(20, 3600)
     relay_posts = Limiter(120, 600)
@@ -154,11 +155,19 @@ def create_app(data_dir=None):
 
     # --- sync ---------------------------------------------------
 
+    def forked(epochs, seen):
+        if not isinstance(epochs, str) or not isinstance(seen, int):
+            return None
+        return store.fork(epochs.split(",")[-20:] if epochs else [], seen)
+
     @app.get("/api/sync")
     def pull():
         user = current_user()
         since = request.args.get("since", default=0, type=int)
         wait = min(request.args.get("wait", default=0, type=int), 30)
+        # LiNotes 2.7 and later: does the device know more than this server? (card e7b89296)
+        if (fork := forked(request.args.get("epochs"), request.args.get("seen", default=since, type=int))) is not None:
+            return jsonify(rewound=fork, epoch=store.epoch)
         if wait and store.current_version() <= since:
             store.wait_for_change(since, wait)
         known = store.current_version()
@@ -166,15 +175,18 @@ def create_app(data_dir=None):
         more = len(objects) >= 2000
         cursor = objects[-1]["version"] if more else max(since, known)
         return jsonify(objects=objects, cursor=cursor, more=more, users=store.users(),
-                       shares=store.member_shares(user["id"]))
+                       shares=store.member_shares(user["id"]), epoch=store.epoch)
 
     @app.post("/api/sync")
     def push():
         user = current_user()
-        changes = (request.get_json(silent=True) or {}).get("changes") or []
+        body = request.get_json(silent=True) or {}
+        changes = body.get("changes") or []
         if not isinstance(changes, list) or len(changes) > 500:
             return jsonify(error="invalid"), 400
-        return jsonify(results=store.apply(user["id"], changes))
+        if forked(body.get("epochs"), body.get("seen")) is not None:
+            return jsonify(error="rewound"), 409          # its changes refer to versions this server never had: it reads everything again first
+        return jsonify(results=store.apply(user["id"], changes), epoch=store.epoch)
 
     @app.get("/api/objects/<object_id>")
     def get_object(object_id):

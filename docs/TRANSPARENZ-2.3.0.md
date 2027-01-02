@@ -1,6 +1,6 @@
 # LiNotes 2.3.0 – Transparenzbericht
 
-> Erstellt von Richard 🟡 (Tester), Stand 08.10.2026 16:42, Vier-Augen-Prüfung durch Michelle 🔵. Mit „⏳“ markierte Stellen sind bekannte, noch nicht geprüfte Punkte.
+> Erstellt vom Testteam, Stand 08.10.2026 16:42, mit Vier-Augen-Prüfung. Mit „⏳“ markierte Stellen sind bekannte, noch nicht geprüfte Punkte.
 > Geprüfte Fassungen: Quelltext main f86901e (entwicklung-2.1 gemergt). Release-APK 2.3.0 (Code 9, 16:38:15): SHA-256 3872b9b96eae2f16a62239462bfa074f13a909f2f3c70623d910a79ebba09365, Schlüssel 4673c332… (= Homepage), nicht debuggable. Ubuntu-Paket linotes-ubuntu-2.3.0.tar.gz: SHA-256 29cdecb288d5f3f6d2425741840280883fbaca1438757197b6668d524688b69c (60 Dateien, keine Tests, keine privaten Adressen).
 
 ## 1. Kurz gesagt
@@ -32,7 +32,7 @@ Nachweise: linkpreview.py (ab Werk aus: uiprefs „link_previews“ False, windo
 | USE_BIOMETRIC, USE_FINGERPRINT | gesperrte Notizen mit Fingerabdruck öffnen |
 | POST_NOTIFICATIONS | Mitteilung bei Erwähnung (@Name) und Änderungen an geteilten Notizen |
 
-⏳ Wann Android jeweils fragt: nur mit Test-App prüfbar, Karte folgt (Claude).
+⏳ Wann Android jeweils fragt: nur mit Test-App prüfbar, Karte folgt.
 **Nicht** angefordert: Standort, Kontakte, Kalender, Speicher/Fotos (Bilder über die Systemauswahl), Telefon.
 Android-Backup: aus (allowBackup=false, dataExtractionRules schließt cloud-backup und device-transfer für root, file, database, sharedpref aus). Hinweis: Die device_*-Bereiche stehen nicht in den Regeln. Nötig ist das nur, wenn LiNotes geräteverschlüsselten Speicher nutzt, nicht geprüft.
 Von außen erreichbar: nur die Startseite und die Schnellnotiz-Kachel (geschützt durch BIND_QUICK_SETTINGS_TILE).
@@ -60,4 +60,4 @@ Auf dem Gerät liegen die Daten verschlüsselt im Datenordner der App. Die Schl�
 | **Transparenz** | ✔ / ⏳ | GPL-3.0, Quelltext auf GitHub; dieser Bericht |
 
 ---
-Erstellt von Richard 🟡 (Tester). Rohdaten: ~/Team/Richard/nachweise/transparenz-linotes/ (ablauf.txt, apk-pruefung-2.2.1.txt, tracker-suche.txt), Nachtests nachweise/linotes-fc38cfad, linotes-5939587a.
+Erstellt vom Testteam. Rohdaten: ~/nachweise/transparenz-linotes/ (ablauf.txt, apk-pruefung-2.2.1.txt, tracker-suche.txt), Nachtests nachweise/linotes-fc38cfad, linotes-5939587a.

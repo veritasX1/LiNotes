@@ -1,4 +1,4 @@
-"""Card 0cb30240 (Michelle 07.10.): besides web addresses, mailto:, tel: and the way back into LiMail/LiCal are links."""
+"""Card 0cb30240 : besides web addresses, mailto:, tel: and the way back into LiMail/LiCal are links."""
 
 import os
 import sys

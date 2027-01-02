@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
 plugins {
     id("com.android.application")
@@ -20,8 +21,8 @@ android {
         applicationId = "io.github.veritasx1.linotes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.3.3"
+        versionCode = 34
+        versionName = "2.7"
     }
 
     signingConfigs {
@@ -40,14 +41,19 @@ android {
             signingConfig = if (keystoreProperties.isNotEmpty()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             isMinifyEnabled = false
             manifestPlaceholders["appLabel"] = "LiNotes"
+            manifestPlaceholders["testVor"] = ""
         }
-        // Testfassung neben Olafs echter App: eigener Paketname, eigene Daten, eigenes Konto (Michelle 21.10.)
+        // Testfassung neben der echten App: eigener Paketname, eigene Daten, eigenes Konto
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            manifestPlaceholders["appLabel"] = "LiNotes Test"
+            manifestPlaceholders["appLabel"] = "Test LiNotes"
+            manifestPlaceholders["testVor"] = "Test: "
         }
     }
+
+    // Karte 68be1961: graues Symbol mit Band „TEST“ (src/testfassung, erzeugt von testfassung.py) für alles, was neben der echten App liegt
+    sourceSets.getByName("debug").res.srcDir("src/testfassung/res")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -64,6 +70,16 @@ android {
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             // Tests check the German texts (the source language) – regardless of the computer's locale.
             it.systemProperty("linotes.language", (project.findProperty("lang") as String?) ?: "de")
+            it.systemProperty("linotes.repo", rootProject.file("..").canonicalPath)
+            // What is really in the release package, for LicensesTest (card e54876f5)
+            it.jvmArgumentProviders.add(CommandLineArgumentProvider {
+                val packed = configurations.getByName("releaseRuntimeClasspath").incoming
+                    .artifactView { attributes { attribute(Attribute.of("artifactType", String::class.java), "android-classes-jar") } }
+                    .artifacts.artifacts.map { a -> a.id.componentIdentifier }.filterIsInstance<ModuleComponentIdentifier>()
+                listOf("-Dlinotes.bestandteile=" + packed.map { c -> "${c.group}:${c.module}:${c.version}" }.distinct().sorted().joinToString(","))
+            })
+            // ./gradlew testDebugUnitTest --tests '*E2ETest*' --tests '*InteropTest*' -Pinterop=1: writes shared/interop/android*.json anew
+            (project.findProperty("interop") as String?)?.let { on -> it.systemProperty("linotes.interop", on) }
             // Homepage/help pictures: ./gradlew testDebugUnitTest --tests '*MarketingShots*' -Pshots=/folder
             (project.findProperty("shots") as String?)?.let { folder -> it.systemProperty("linotes.shots", folder) }
         }
@@ -79,8 +95,14 @@ val copyLocale by tasks.registering(Sync::class) {
     from(rootProject.file("../linux/linotes/locale")) { include("*.json") }
     into(layout.buildDirectory.dir("generated/locale/locale"))
 }
+// Einstellungen › Lizenzen (card e33723b6): the same file as the Ubuntu about dialog.
+val copyLicenses by tasks.registering(Sync::class) {
+    from(rootProject.file("../shared/lizenzen")) { include("lizenzen.json") }
+    into(layout.buildDirectory.dir("generated/licenses/lizenzen"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/licenses"))
 android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/locale"))
-tasks.named("preBuild") { dependsOn(copyLocale) }
+tasks.named("preBuild") { dependsOn(copyLocale, copyLicenses) }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.03")

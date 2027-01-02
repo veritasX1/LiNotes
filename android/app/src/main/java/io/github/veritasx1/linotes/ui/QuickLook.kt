@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -87,13 +88,15 @@ internal fun lookKind(file: File, mime: String): String = when {
     else -> "other"
 }
 
-internal fun sizeText(bytes: Long): String {
-    var size = bytes.toDouble()
-    for (unit in listOf(tr("Bytes"), "KB", "MB")) {
-        if (size < 1024) return if (unit == "Bytes") "${size.toLong()} $unit" else String.format(java.util.Locale.GERMANY, "%.1f %s", size, unit)
-        size /= 1024
-    }
-    return String.format(java.util.Locale.GERMANY, "%.1f GB", size)
+/** Card 14beb135: "17,7 KB" or "17.7 KB", as the language of the app writes it. */
+internal fun oneDecimal(value: Double, unit: String, language: String = io.github.veritasx1.linotes.i18n.I18n.language()) =
+    String.format(java.util.Locale.forLanguageTag(language), "%.1f %s", value, unit)
+
+internal fun sizeText(bytes: Long, language: String = io.github.veritasx1.linotes.i18n.I18n.language()): String {
+    if (bytes < 1024) return "$bytes ${tr("Bytes")}"
+    var size = bytes / 1024.0
+    for (unit in listOf("KB", "MB")) { if (size < 1024) return oneDecimal(size, unit, language); size /= 1024 }
+    return oneDecimal(size, "GB", language)
 }
 
 @Composable
@@ -121,14 +124,17 @@ fun QuickLookOverlay(state: AppState) {
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .statusBarsPadding().navigationBarsPadding(),
         ) {
-            Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { TextButton(tr("Fertig"), bold = true) { state.quickLook = null } }
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // With large text „Fertig“ needs more than a quarter of the width.
+                val side = if (largeText) Modifier else Modifier.weight(1f)
+                Box(side) { BarButton(Glyph.Export, tr("Teilen")) { shareMenu = true } }
                 Column(Modifier.weight(2f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(look.file.name, style = Type.headline, color = colors.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(sizeText(look.file.length()), style = Type.caption, color = colors.secondary)
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    BarButton(Glyph.Export, tr("Teilen")) { shareMenu = true }
+                Box(side, contentAlignment = Alignment.CenterEnd) {
+                    // on the right as on every sheet (card 1e4b86aa)
+                    TextButton(tr("Fertig"), bold = true) { state.quickLook = null }
                 }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
@@ -310,7 +316,7 @@ private fun OtherLook(state: AppState, look: LookFile) {
         Spacer(Modifier.height(20.dp))
         Box(Modifier.clip(RoundedCornerShape(22.dp)).background(colors.accent).clickable { state.openFile(look.file, look.mime) }
             .padding(horizontal = 22.dp, vertical = 12.dp)) {
-            Text(tr("Mit anderer App öffnen …"), style = Type.headline.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+            Text(tr("Mit anderer App öffnen …"), style = Type.headline.copy(fontWeight = FontWeight.SemiBold), color = onColor(colors.accent))
         }
     }
 }

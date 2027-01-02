@@ -33,7 +33,7 @@ class CodeShotTest {
     @Test
     fun code() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         fun line(t: String, x: String, lang: String? = null) = JSONObject().put("t", t).put("x", x).also { if (lang != null) it.put("lang", lang) }
         val note = sync.put("note", JSONObject().put("folder", Model.privateFolder(sync.userId)).put("created", Model.now()).put("modified", Model.now())

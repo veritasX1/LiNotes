@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import io.github.veritasx1.linotes.logged
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -28,28 +29,44 @@ class TokenStore(context: Context) {
         return generator.generateKey()
     }
 
-    fun save(token: String) {
+    /** [next]: beside the one that counts, until [nextCounts]. On the disk when this returns. */
+    fun save(token: String, next: Boolean = false) {
         try {
-            saveEncrypted(token)
+            saveEncrypted(token, if (next) "next-" else "")
         } catch (error: Exception) {
             // Without a working keystore (e.g. in tests) the token is not stored.
-            android.util.Log.w("LiNotes", "Token not stored: $error")
+            logged("Token not stored", error)
         }
     }
 
-    private fun saveEncrypted(token: String) {
+    private fun saveEncrypted(token: String, slot: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val sealed = cipher.doFinal(token.toByteArray())
         prefs.edit()
-            .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .putString("token", Base64.encodeToString(sealed, Base64.NO_WRAP))
-            .apply()
+            .putString(slot + "iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString(slot + "token", Base64.encodeToString(sealed, Base64.NO_WRAP))
+            .commit()
     }
 
-    fun load(): String? {
-        val iv = prefs.getString("iv", null) ?: return null
-        val sealed = prefs.getString("token", null) ?: return null
+    fun nextCounts() {
+        val iv = prefs.getString("next-iv", null) ?: return
+        prefs.edit().putString("iv", iv).putString("token", prefs.getString("next-token", null)).remove("next-iv").remove("next-token").commit()
+    }
+
+    /** Opens what was put aside when another device changed the notes password (SyncEngine.keepSpare), nothing else. */
+    var spareKey: ByteArray?
+        get() = read("spare-")?.let { Base64.decode(it, Base64.NO_WRAP) }
+        set(key) {
+            if (key == null) prefs.edit().remove("spare-iv").remove("spare-token").commit()
+            else try { saveEncrypted(Base64.encodeToString(key, Base64.NO_WRAP), "spare-") } catch (error: Exception) { logged("Key not stored", error) }
+        }
+
+    fun load(next: Boolean = false): String? = read(if (next) "next-" else "")
+
+    private fun read(slot: String): String? {
+        val iv = prefs.getString(slot + "iv", null) ?: return null
+        val sealed = prefs.getString(slot + "token", null) ?: return null
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
@@ -59,7 +76,5 @@ class TokenStore(context: Context) {
         }
     }
 
-    fun clear() {
-        prefs.edit().clear().apply()
-    }
+    fun clear() = prefs.edit().clear().apply()
 }

@@ -2,7 +2,7 @@
 
 Gleiche Datei in allen drei Repos (LiMail, LiCal, LiNotes). Änderungen bitte in allen dreien nachziehen.
 
-## Grundsatz (Olaf, 05.10.2026)
+## Grundsatz
 
 > „also aktiv getriggerte austauschformate. nichts am user vorbei“
 

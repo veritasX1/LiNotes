@@ -9,6 +9,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,17 +17,16 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /** Using LiNotes without a server, then moving everything into a new account
- *  (needs the scratch server on 127.0.0.1:8499, invite in android_invite2.txt). */
+ *  on the real server of this repository. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LocalModeTest {
-    private val scratch = "/tmp/claude-1000/-home-user/307e9b08-3ef7-4558-9ee3-51920f668e56/scratchpad"
-    private val server = "http://127.0.0.1:8499"
+    @get:Rule val server = TestServer()
 
     @Test
     fun localThenConnect() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Erika")
         assertTrue(sync.isLocal)
         Model.ensureDefaults(sync)
         val folder = Model.privateFolder(sync.userId)
@@ -38,10 +38,9 @@ class LocalModeTest {
         sync.put("item", JSONObject().put("list", Model.defaultList(sync.userId)).put("text", "Milch").put("by", sync.userId))
 
         // Later: create an account on a server with the keys this device already has.
-        val invite = File("$scratch/android_invite2.txt").readText().trim()
-        val response = Api(server).register(invite, "offline", "Offline", sync.account!!.auth,
+        val response = Api(server.url).register(server.invites[0], "offline", "Offline", sync.account!!.auth,
             sync.identity!!.exportSealed(sync.account!!), "robolectric")
-        sync.connectLocal(server, response, sync.account!!)
+        sync.connectLocal(server.url, response, sync.account!!)
         sync.syncNow()
         assertFalse(sync.isLocal)
         val uid = sync.userId
@@ -60,7 +59,7 @@ class LocalModeTest {
         val ids = (0 until raw.getJSONArray("objects").length()).map { raw.getJSONArray("objects").getJSONObject(it).getString("id") }
         assertTrue(note.id in ids && "list-$uid" in ids)
         assertFalse(ids.any { it.contains("--1") })
-        File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "files").deleteRecursively()
-        assertEquals(listOf<Byte>(1, 2, 3, 4), sync.fetchFile(reference, null).readBytes().toList())
+        File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "sealed").deleteRecursively()
+        assertEquals(listOf<Byte>(1, 2, 3, 4), sync.fetchFile(reference, null).toList())
     }
 }

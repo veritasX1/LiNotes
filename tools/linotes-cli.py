@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LiNotes ohne Oberfläche – für das Claude-Konto (Kanban-Boards lesen/bearbeiten).
+"""LiNotes ohne Oberfläche – für ein KI-Konto (Kanban-Boards lesen/bearbeiten).
 
 Nutzt die Sync-Engine der Ubuntu-App (linux/linotes), aber mit eigenem
 Datenordner und Schlüsseln nur in ~/.config/linotes-cli/<profil>/ (Datei, 600)
@@ -108,10 +108,14 @@ def engine(pull=True):
 
 def flush(eng):
     for _ in range(20):
-        if not eng.state["pending"]:
+        if all(change.get("rejected") for change in eng.state["pending"]):
             break
         eng.push_once()
     eng.save()
+    # Card 8c843b1c: refused changes stay in line – say so, the script must not take them for done.
+    refused = eng.rejected()
+    if refused:
+        sys.exit("Nicht übertragen: " + ", ".join(f"{title or object_id} ({reason})" for object_id, _kind, title, reason in refused))
 
 
 def find(eng, kind, ref, **where):
@@ -230,7 +234,7 @@ def cmd_rename_board(ref, name):
 
 
 def cmd_new_board(name, *people):
-    """A new board with the usual columns, shared with these people (e.g. Olaf), as a development project."""
+    """A new board with the usual columns, shared with these people (e.g. Erika), as a development project."""
     eng = engine()
     board = eng.put("board", {"name": name.strip(), "order": time.time(), "dev": True})
     for order, (_key, column) in enumerate(model.DEFAULT_COLUMNS):
@@ -579,7 +583,7 @@ def cmd_folder_board(folder_ref, name):
     folder = find(eng, "folder", folder_ref)
     share = folder.get("share")
     board = eng.put("board", {"name": name.strip(), "order": time.time(), "dev": True, "folder": folder["id"]}, share)
-    # Like the other app boards: only Olaf moves cards from Testing to Erledigt.
+    # Like the other app boards: only people move cards from Testing to Erledigt.
     for order, column in enumerate(("Offen", "In Arbeit", "Testing", "Erledigt")):
         eng.put("column", {"board": board["id"], "name": column, "order": order}, share, notify=False)
     flush(eng)

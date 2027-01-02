@@ -20,19 +20,28 @@
 <script src="/leiste.js" defer></script>
 </head>
 <body>
+<style>.sprung{position:fixed;left:12px;top:-80px;z-index:1000;padding:12px 18px;border-radius:12px;background:#1f62d0;color:#fff;font-weight:600}.sprung:focus{top:8px}</style><a class="sprung" href="#inhalt">Skip to content</a>
 
 <div class="apps">
   <nav class="wrap" aria-label="Projekte">
-    <a class="apps-start" href="https://lisoftware.de/">LiSoftware</a>
-    <a href="https://lisoftware.de/linotes/" aria-current="page">LiNotes</a>
+    <a class="apps-start" href="https://lisoftware.de/en/">LiSoftware</a>
+    <a class="apps-ueber" href="https://lisoftware.de/ueber/en/">About us</a>
+    <a href="https://lisoftware.de/linotes/en/" aria-current="page">LiNotes</a>
     <a href="https://lisoftware.de/lichat/">LiChat</a>
-    <a href="https://lisoftware.de/prevux/">Prevux</a>
-    <a href="https://lisoftware.de/liboard/">LiBoard</a>
-    <a href="https://lisoftware.de/licida/">LiCida</a>
-    <a href="https://lisoftware.de/lical/">LiCal</a>
-    <a href="https://lisoftware.de/lidio/">LiDio</a>
-  <!--lang--><span class="lang-switch"><a href="../hilfe.html" hreflang="de" lang="de">DE</a><a href="hilfe.html" hreflang="en" lang="en" aria-current="true">EN</a><a href="../fr/hilfe.html" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
+    <a href="https://lisoftware.de/prevux/en/">Prevux</a>
+    <a href="https://lisoftware.de/liboard/en/">LiBoard</a>
+    <a href="https://lisoftware.de/licida/en/">LiCida</a>
+    <a href="https://lisoftware.de/lical/en/">LiCal</a>
+    <a href="https://lisoftware.de/lidio/en/">LiDio</a>
+    <a href="https://lisoftware.de/limby/en/">LiMby</a>
+    <a href="https://lisoftware.de/limail/en/">LiMail</a>
+    <a href="https://lisoftware.de/limap/en/">LiMap</a>
+    <a href="https://lisoftware.de/licam/en/">LiCam</a>
+    <a href="https://lisoftware.de/liburn/en/">LiBurn</a>
+    <a href="https://lisoftware.de/lilaunch/en/">LiLaunch</a>
+    <a href="https://lisoftware.de/liflow/en/">LiFlow</a>
   </nav>
+  <!--lang--><span class="lang-switch"><a href="../hilfe.html" hreflang="de" lang="de">DE</a><a href="hilfe.html" hreflang="en" lang="en" aria-current="true">EN</a><a href="../fr/hilfe.html" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
 </div>
 
 <header class="nav">
@@ -49,7 +58,7 @@
   </div>
 </header>
 
-<main>
+<main id="inhalt">
 <div class="wrap docs">
   <nav class="toc">
     <input class="search" type="search" placeholder="Search help" aria-label="Search help">
@@ -168,7 +177,7 @@
     <section id="rechnen">
       <h2>Calculating</h2>
       <div class="shots single"><div class="window"><img class="zoomable" src="../img/en/ubuntu-03-rechnen.webp" data-light="../img/en/ubuntu-03-rechnen.webp" data-dark="../img/en/ubuntu-dark-03-rechnen.webp" alt="Household budget with calculations" loading="lazy"></div></div>
-      <p>Write a calculation with an <code class="inline">=</code> at the end of the line. LiNotes adds the result. Multiplication comes before addition, brackets work, decimals use a comma (German style for now). A label in front does no harm: <code class="inline">Fixkosten: 850 + 74 + 35 =</code> gives <b>959</b>.</p>
+      <p>Write a calculation with an <code class="inline">=</code> at the end of the line. LiNotes adds the result. Multiplication comes before addition, brackets work, decimals use a comma (German style for now). A label in front does no harm: <code class="inline">Fixed costs: 850 + 74 + 35 =</code> gives <b>959</b>.</p>
     </section>
 
     <section id="medien">
@@ -182,7 +191,7 @@
       <h2>Recording audio</h2>
       <div class="shots">
         <div>
-          <p>Tap the microphone icon in the toolbar. Recording starts immediately, the time runs along. <b>“Done”</b> puts it in the note, <b>“Cancel”</b> discards it. The first time, Android asks for microphone permission.</p>
+          <p>Tap the microphone icon in the toolbar. Recording starts immediately, a timer shows the length. <b>“Done”</b> puts it in the note, <b>“Cancel”</b> discards it. The first time, Android asks for microphone permission.</p>
           <p>The recording appears as a voice message like in Apple’s Messages: a coloured bubble with play button, waveform and duration. Tapping plays it right in the note, tapping again pauses. A tap on the waveform jumps to that spot; the time counts down. Recordings from the phone can be played on the computer and vice versa.</p>
           <p>Tapping or clicking an <b>image</b> in the note opens it large in Quick Look.</p>
         </div>
@@ -219,7 +228,7 @@
       <h2>Pro features</h2>
       <p>By default LiNotes only shows what you need in everyday life. If you want more, switch on the <b>Pro features</b>: <span class="tag">Ubuntu</span> view menu (⋯) → “Pro features”, <span class="tag">Android</span> Settings → “Pro features”. The switch applies to your account on all devices.</p>
       <p><b>Code with syntax colours:</b> in the format menu choose “Code” and the language (Python, Kotlin, Shell, JSON). Keywords, strings, comments and numbers are coloured, in the PDF too. An empty code paragraph plus Enter ends the block. Notes with code are always shown in colour, even when the pro features are off.</p>
-      <p><b>Footnotes and sources:</b> in the format menu “Footnote / source…”. A superscript number appears at the cursor, the text goes into the “Footnotes and sources” list at the bottom (that is how a bibliography comes about) and at the end of the PDF. The numbers count themselves. Click or tap a number to change the text or remove the footnote.</p>
+      <p><b>Footnotes and sources:</b> in the format menu “Footnote / source…”. A superscript number appears at the cursor, the text goes into the “Footnotes and sources” list at the bottom (this gives you a bibliography) and at the end of the PDF. Numbering is automatic. Click or tap a number to change the text or remove the footnote.</p>
       <p><b>Formulas (LaTeX):</b> in the format menu “Formula (LaTeX) …”: formulas in LaTeX notation, e.g. <code>\frac{a}{b}</code>, <code>x^2</code>, <code>\sqrt{x}</code>, <code>\alpha</code>, <code>\sum_{i=1}^{n}</code>, <code>\int_0^1</code>, matrices (<code>\begin{pmatrix} … \end{pmatrix}</code>) and case distinctions (<code>cases</code>). LiNotes typesets them itself, without internet, in the note and in the PDF. Click or tap a formula to change it; anything LiNotes does not know is marked in red. Older LiNotes versions show the LaTeX text.</p>
     </section>
 
@@ -312,7 +321,7 @@
         <div class="window"><img class="zoomable" src="../img/en/ubuntu-12-dienstplan.webp" data-light="../img/en/ubuntu-12-dienstplan.webp" data-dark="../img/en/ubuntu-dark-12-dienstplan.webp" alt="Duty rota with coloured shifts" loading="lazy"></div>
         <div class="phone"><img class="zoomable" src="../img/en/android-k-dienstplan.webp" data-light="../img/en/android-k-dienstplan.webp" data-dark="../img/en/android-dark-k-dienstplan.webp" alt="Duty rota on the phone" loading="lazy"></div>
       </div>
-      <p><b>New plan:</b> <span class="tag">Android</span> “Plans” tab → “+”. <span class="tag">Ubuntu</span> “+” above the sidebar → “New plan …”. Choose a template: empty plan, timetable, shift plan, cleaning rota, OR/room plan or project plan.</p>
+      <p><b>New plan:</b> <span class="tag">Android</span> “Plans” tab → “+”. <span class="tag">Ubuntu</span> “+” above the sidebar → “New plan …”. Choose a template: empty plan, timetable, shift plan, cleaning rota, operating room or room plan or project plan.</p>
       <p><b>Editing the grid:</b> <span class="tag">Ubuntu</span> Write directly in the cells, right-click for colour, rows and columns. <span class="tag">Android</span> Tap a cell for text and colour; tap row and column headers to rename, insert and delete.</p>
       <p><b>Column type</b> (menu “…” or the selection at the top): free columns, weekdays, single days from a date or calendar weeks from this week. Today’s column is highlighted.</p>
       <p><b>PDF:</b> “PDF …” <span class="tag">Ubuntu</span> or “…” → “Share as PDF …” <span class="tag">Android</span>, in landscape for putting up on the wall.</p>
@@ -388,7 +397,7 @@
 
     <section id="platz">
       <h2>Space on the phone</h2>
-      <p>Settings → <b>“Keep notes”</b> sets how long the content of a note stays on the phone after it was last used (always, 90, 30, 7 days or only on the server). Per note: “More” → “Keep on device”. After that, the note is loaded encrypted when opened. Pinned notes, lists and boards always stay on the device.</p>
+      <p>Settings → <b>“Keep notes”</b> sets how long the content of a note stays on the phone after it was last used (always, 90, 30, 7 days or only on the server). Per note: “More” → “Keep on device”. After that, the note is downloaded from the server when you open it. Pinned notes, lists and boards always stay on the device.</p>
     </section>
 
     <section id="datenschutz">
@@ -401,7 +410,7 @@
       <h2>Text size, justified text, hyphenation</h2>
       <div class="shots">
         <div>
-          <p><span class="tag">Android</span> Settings → Appearance: <b>text size</b>, <b>justified text</b> and <b>hyphenation</b> (following the phone’s language). Titles and headings stay ragged right.</p>
+          <p><span class="tag">Android</span> Settings → Appearance: <b>text size</b>, <b>justified text</b> and <b>hyphenation</b> (following the phone’s language). Titles and headings stay left-aligned.</p>
           <p><span class="tag">Ubuntu</span> Menu “…” next to list/gallery: <b>text size</b> (or <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>−</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd>) and <b>justified text</b>. There is no hyphenation on Ubuntu.</p>
           <p>Everything applies per device: large and justified on the phone, compact on the laptop.</p>
         </div>
@@ -423,7 +432,7 @@
         <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> / <kbd>H</kbd> / <kbd>J</kbd> title, heading, subheading</li>
         <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> checklist · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> tick off</li>
         <li><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> move line · <kbd>Ctrl</kbd>+<kbd>K</kbd> link to a note</li>
-        <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> divider · <kbd>Ctrl</kbd>+<kbd>P</kbd> print · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> lock locked notes</li>
+        <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> divider · <kbd>Ctrl</kbd>+<kbd>P</kbd> print · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> lock unlocked notes again</li>
       </ul>
       <p style="margin-top: 30px">Any questions left? <a href="index.html">To the home page</a> · <a href="server.html">Your own server</a></p>
     </section>
@@ -443,6 +452,7 @@
     <div><h4>Note</h4><p>LiNotes is an independent project and has no connection to Apple Inc.</p></div>
   </div>
 <!--lang--><div class="wrap lang-foot"><a href="../hilfe.html" hreflang="de" lang="de">DE</a><a href="hilfe.html" hreflang="en" lang="en" aria-current="true">EN</a><a href="../fr/hilfe.html" hreflang="fr" lang="fr">FR</a></div><!--/lang-->
+<!--impressum--><div class="wrap" style="text-align:center;padding-top:18px;font-size:14px"><a href="https://lisoftware.de/ueber/en/" style="display:inline-block;padding:8px 10px">About LiSoftware</a><a href="https://lisoftware.de/projektplan/linotes/en/" style="display:inline-block;padding:8px 10px">Project plan</a><a href="https://lisoftware.de/impressum/en/" style="display:inline-block;padding:8px 10px">Legal notice</a></div><!--/impressum-->
 </footer>
 <script src="../site.js"></script>
 </body>

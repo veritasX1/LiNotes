@@ -6,8 +6,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Graphene", "1.0")
+gi.require_version("Adw", "1")
 
-from gi.repository import Gdk, GLib, GObject, Graphene, Gtk
+from gi.repository import Adw, Gdk, GLib, GObject, Graphene, Gtk
 
 
 LINE = 1.35
@@ -92,6 +93,57 @@ def icon_table(cr):
         cr.move_to(x, 2.5)
         cr.line_to(x, 13.5)
     _stroke(cr, 1.0)
+
+
+def icon_waveform(cr):
+    for x, size in ((1.6, 1.4), (4.2, 4), (6.8, 6.2), (9.4, 3), (12, 4.8), (14.6, 1.6)):
+        cr.move_to(x, 8 - size)
+        cr.line_to(x, 8 + size)
+    _stroke(cr, 1.35)
+
+
+def _around15(cr, back):
+    """An open circle with an arrow at its top, „15“ inside."""
+    cr.save()
+    if not back:
+        cr.translate(16, 0)
+        cr.scale(-1, 1)
+    cr.arc_negative(8, 8.6, 6.4, -math.pi / 2, -math.pi / 2 + 0.75)
+    _stroke(cr, 0.95)
+    cr.move_to(8.6, 0)
+    cr.line_to(5.6, 2.2)
+    cr.line_to(8.6, 4.4)
+    cr.close_path()
+    cr.fill()
+    cr.restore()
+    cr.select_font_face("Sans", 0, 1)
+    cr.set_font_size(6)
+    size = cr.text_extents("15")
+    cr.move_to(8 - size.width / 2 - size.x_bearing, 10.9)
+    cr.show_text("15")
+
+
+def icon_back15(cr):
+    _around15(cr, True)
+
+
+def icon_forward15(cr):
+    _around15(cr, False)
+
+
+def icon_calendar(cr):
+    """A sheet with its two rings, the band of the month and one day marked."""
+    rounded_rectangle(cr, 1.8, 3, 12.4, 11.2, 2)
+    _stroke(cr, 1.3)
+    cr.move_to(1.8, 6.6)
+    cr.line_to(14.2, 6.6)
+    _stroke(cr, 1.2)
+    for x in (5, 11):
+        cr.move_to(x, 1.6)
+        cr.line_to(x, 4.2)
+    _stroke(cr, 1.35)
+    cr.arc(8, 10.4, 1.35, 0, 2 * math.pi)
+    cr.fill()
 
 
 def icon_photo(cr):
@@ -209,6 +261,16 @@ def icon_folder_shared(cr):
     cr.move_to(5.5, 12.8)
     cr.curve_to(5.5, 10.6, 10.5, 10.6, 10.5, 12.8)
     _stroke(cr, 1.0)
+
+
+def icon_bookmark(cr):
+    cr.move_to(4, 1.8)
+    cr.line_to(12, 1.8)
+    cr.line_to(12, 14.2)
+    cr.line_to(8, 10.8)
+    cr.line_to(4, 14.2)
+    cr.close_path()
+    _stroke(cr)
 
 
 def icon_archive(cr):
@@ -349,6 +411,15 @@ def icon_cloud_off(cr):
     _stroke(cr, 1.3)
 
 
+def icon_overflow(cr):
+    """Two arrowheads to the right, like the menu at the end of a Mac toolbar."""
+    for x in (3, 8.5):
+        cr.move_to(x, 3.5)
+        cr.line_to(x + 4.5, 8)
+        cr.line_to(x, 12.5)
+    _stroke(cr, 1.6)
+
+
 def icon_back(cr):
     cr.move_to(10.5, 2.5)
     cr.line_to(5, 8)
@@ -456,6 +527,11 @@ def icon_menu_button(name, tooltip, popover=None, size=16):
     if popover is not None:
         button.set_popover(popover)
     return button
+
+
+def button_row(spacing):
+    """Buttons in a row that goes on below when the window is too narrow; older systems (libadwaita < 1.7) keep one line."""
+    return Adw.WrapBox(child_spacing=spacing, line_spacing=4) if hasattr(Adw, "WrapBox") else Gtk.Box(spacing=spacing)
 
 
 def drag_source(widget, payload):

@@ -27,7 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Card 8f29c4b8 (way C, Olaf 07.10.): "[Name dd.mm. HH:MM]" in a card's notes in the colour the board gives that
+/** Card 8f29c4b8 (way C): "[Name dd.mm. HH:MM]" in a card's notes in the colour the board gives that
  *  person; the notes stay plain text. The same cases as Ubuntu's test_comment_colors.py. */
 @RunWith(org.robolectric.RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -36,22 +36,22 @@ class CommentColorsTest {
     @get:Rule val compose = createComposeRule()
     private val out: String? = System.getProperty("linotes.shots")
 
-    private val notes = "Olaf: bitte prüfen\n\n[Claude 07.10. 12:11] 🟠 gezogen\n\n[Jean-Marie 07.10. 19:36] 🟣 behoben\n" +
-        "Text mit [Claude 07.10. 12:11] mittendrin"
+    private val notes = "Otto: bitte prüfen\n\n[Carola 07.10. 12:11] 🟠 gezogen\n\n[Lena-Marie 07.10. 19:36] 🟣 behoben\n" +
+        "Text mit [Carola 07.10. 12:11] mittendrin"
 
     @Test
     fun headsInThePersonsColour() {
-        // Heads at a line's start only – a quoted "[Claude …]" in the middle of a line is text.
-        assertEquals(listOf("Claude", "Jean-Marie"), Model.commentHeads(notes).map { it.name })
+        // Heads at a line's start only – a quoted "[Carola …]" in the middle of a line is text.
+        assertEquals(listOf("Carola", "Lena-Marie"), Model.commentHeads(notes).map { it.name })
         val head = Model.commentHeads(notes)[1]
-        assertEquals("[Jean-Marie 07.10. 19:36]", notes.substring(head.start, head.end))
-        assertEquals(listOf("Claude", "Jean-Marie", "Claude"),
+        assertEquals("[Lena-Marie 07.10. 19:36]", notes.substring(head.start, head.end))
+        assertEquals(listOf("Carola", "Lena-Marie", "Carola"),
             Model.commentHeads(notes.split(Regex("\\s+")).joinToString(" "), lineStart = false).map { it.name })
         assertTrue(Model.commentHeads("").isEmpty() && Model.commentHeads(null).isEmpty())
-        assertTrue(Model.commentHeads("[Claude 7.10. 12:11] kein Kopf").isEmpty())
+        assertTrue(Model.commentHeads("[Carola 7.10. 12:11] kein Kopf").isEmpty())
 
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         val board = sync.put("board", JSONObject().put("name", "LiMail").put("order", 1).put("dev", true)).id
         val column = sync.put("column", JSONObject().put("board", board).put("name", "Testing").put("order", 1)).id
@@ -61,7 +61,7 @@ class CommentColorsTest {
         // „Tante Erna“: without colours nothing is coloured.
         assertEquals(emptyMap<String, Long>(), Model.commentColors(sync, board))
         assertTrue(commentText(notes, Model.commentColors(sync, board)).spanStyles.isEmpty())
-        assertEquals(listOf("Claude", "Jean-Marie", "Olaf"), Model.commentNames(sync, board))
+        assertEquals(listOf("Carola", "Lena-Marie", "Otto"), Model.commentNames(sync, board))
 
         // Chosen in the sheet: a name, then a colour – kept in the board.
         val state = AppState(sync).apply { signedIn = true }
@@ -74,27 +74,27 @@ class CommentColorsTest {
                 if (sheet) CardSheet(state, card, sync.all("column").filter { it.data.optString("board") == board }) { sheet = false }
             }
         }
-        compose.onNodeWithText("Jean-Marie").performClick()
+        compose.onNodeWithText("Lena-Marie").performClick()
         compose.onNodeWithText("Lila").performClick()
-        compose.onNodeWithText("Claude").performClick()
+        compose.onNodeWithText("Carola").performClick()
         compose.onNodeWithText("Orange").performClick()
         compose.waitForIdle()
         assertTrue(open)   // back at the names, not closed
-        compose.onNodeWithText("Jean-Marie – Lila").assertExists()
+        compose.onNodeWithText("Lena-Marie – Lila").assertExists()
         if (out != null) captureScreenRoboImage("$out/comment-colors-sheet.png")
-        assertEquals(mapOf("Jean-Marie" to 0xFF9B51E0, "Claude" to 0xFFE07A00), Model.commentColors(sync, board))
+        assertEquals(mapOf("Lena-Marie" to 0xFF9B51E0, "Carola" to 0xFFE07A00), Model.commentColors(sync, board))
 
         // Only the heads take the colour, the text itself is unchanged; an unknown key is ignored.
         val shown = commentText(notes, Model.commentColors(sync, board))
         assertEquals(notes, shown.text)
         assertEquals(listOf(Color(0xFFE07A00), Color(0xFF9B51E0)), shown.spanStyles.map { it.item.color })
         assertEquals(head.start to head.end, shown.spanStyles[1].start to shown.spanStyles[1].end)
-        sync.update(board) { it.getJSONObject("colors").put("Olaf", "gold") }
+        sync.update(board) { it.getJSONObject("colors").put("Otto", "gold") }
         assertEquals(2, Model.commentColors(sync, board).size)
 
         // Other changes of the board keep the colours (an update copies the whole data).
         sync.update(board) { it.put("name", "LiMail – Team") }
-        assertEquals("purple", sync.get(board)!!.data.getJSONObject("colors").getString("Jean-Marie"))
+        assertEquals("purple", sync.get(board)!!.data.getJSONObject("colors").getString("Lena-Marie"))
 
         compose.runOnUiThread { open = false }
         compose.waitForIdle()

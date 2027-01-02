@@ -1,0 +1,15 @@
+{
+ "vault": {
+  "salt": "2tVSokhsRGSiHTz865FmIg==",
+  "iter": 200000,
+  "hint": "",
+  "check": {
+   "n": "HgqSrQt3ShZFA+VD",
+   "c": "svijlfXWVt2sZ8BpN+RY5Eg5MmtF/r/9Sg=="
+  }
+ },
+ "box": {
+  "n": "w+HMnggiGIOaFblH",
+  "c": "pP4FZB0jGs4KZH4GnUQjv27FF1BwiUf7FkrQHsSMQwNvWCilotYXTm6Wvo8oRrJl0fGmZLuoKjDWbFpVuj8E2A=="
+ }
+}

@@ -142,7 +142,7 @@ def seed_automotive(sync, people):
         {"t": "title", "x": "Sicherheitsplan EMB Hinterachse"},
         {"t": "body", "x": "Item: elektromechanische Bremse Hinterachse mit integrierter Parkbremse. Höchstes ASIL: D (SG-01, SG-02)."},
         {"t": "heading", "x": "Rollen"},
-        model.table_block([["Rolle", "Person"], ["Projektleitung", "Olaf W."], ["Safety Manager", "Dr. K. Brandt"],
+        model.table_block([["Rolle", "Person"], ["Projektleitung", "Otto W."], ["Safety Manager", "Dr. K. Brandt"],
                            ["SW", "M. Yilmaz"], ["HW", "S. Hansen"], ["Test", "Bremse Nord"]]),
         {"t": "body", "x": "Safety Manager: Sicherheitsplan, Safety Case, Bestätigungsmaßnahmen. SW: Hauptrechner ASIL C(D) und Safety-Monitor ASIL A(D). HW: Schaltplan, FMEDA, Metriken. Test (Zulieferer): HIL und Fahrversuch."},
         {"t": "heading", "x": "Arbeitsweise in LiNotes"},
@@ -382,7 +382,7 @@ def seed_ai(sync, people):
         [("8c1f2d0", "Export: CSV mit Semikolon und BOM")],
         [("Offen", 9, me), ("In Arbeit", 8, ai), ("Testing", 7, ai), ("Erledigt", 6, me)], 1)
     t = card("Testing", "Privat- und Dienstfahrten trennen", "hoch", "orange", ai,
-        "Finanzamt verlangt getrennte Summen.\n\n[KI 02.10. 16:40] Ursache/Plan: Fahrt bekommt ein Feld „Art“ (privat/dienstlich), Standard dienstlich. Änderung: Feld, Filter, Summen je Art im Jahresbericht. Test: 12 Unit-Tests, Migration alter Daten (alle → dienstlich), UI-Test.\n\n[Olaf 02.10. 18:05] Bitte im Jahresbericht die Summen fett.\n\n[KI 02.10. 18:22] Erledigt, Screenshot aktualisiert.",
+        "Finanzamt verlangt getrennte Summen.\n\n[KI 02.10. 16:40] Ursache/Plan: Fahrt bekommt ein Feld „Art“ (privat/dienstlich), Standard dienstlich. Änderung: Feld, Filter, Summen je Art im Jahresbericht. Test: 12 Unit-Tests, Migration alter Daten (alle → dienstlich), UI-Test.\n\n[Otto 02.10. 18:05] Bitte im Jahresbericht die Summen fett.\n\n[KI 02.10. 18:22] Erledigt, Screenshot aktualisiert.",
         "Kriterien:\n• Jede Fahrt hat eine Art\n• Jahresbericht zeigt Summen getrennt\n• Alte Fahrten werden „dienstlich“\nNachweis: Testprotokoll (12/12), Screenshot Jahresbericht.", "1.3.0",
         [("f2a7b19", "Fahrtart privat/dienstlich"), ("0c9e4a8", "Jahresbericht: Summen fett")],
         [("Offen", 4, me), ("In Arbeit", 2, ai), ("Testing", 1, ai)], 2)
@@ -395,7 +395,7 @@ def seed_ai(sync, people):
     card("In Arbeit", "Kilometerstand per Foto erfassen", "mittel", "lila", P["dev"],
         "Tacho fotografieren, Zahl wird erkannt (auf dem Gerät).", None, None, [], [("Offen", 3, me), ("In Arbeit", 1, P["dev"])], 3)
     card("In Arbeit", "Tests für Export ergänzen (Grenzfälle Jahreswechsel)", "niedrig", "grün", ai,
-        "[KI 03.10. 08:02] Gestartet. Frage: Soll eine Fahrt über Silvester ins alte oder neue Jahr zählen?\n\n[Olaf 03.10. 08:10] Ins Jahr des Fahrtbeginns.",
+        "[KI 03.10. 08:02] Gestartet. Frage: Soll eine Fahrt über Silvester ins alte oder neue Jahr zählen?\n\n[Otto 03.10. 08:10] Ins Jahr des Fahrtbeginns.",
         None, None, [], [("Offen", 2, tester), ("In Arbeit", 0.2, ai)], 4)
     card("Offen", "Dunkler Modus für den Jahresbericht", "niedrig", "blau", None, "", None, None, [], [("Offen", 1, me)], 5)
     card("Offen", "Fahrzeug wechseln (mehrere Autos)", "mittel", "orange", tester, "", None, None, [], [("Offen", 0.5, me)], 6)
@@ -427,7 +427,7 @@ def run(app):
     win = app.get_active_window()
     sync = win.sync
     if not sync.is_local:
-        win.on_local(None, "Olaf W.")
+        win.on_local(None, "Otto W.")
     if DARK:
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
     win.set_default_size(1560, 900)

@@ -40,8 +40,7 @@ object Report {
 
     private fun stamp(seconds: Double): String {
         if (seconds <= 0) return ""
-        val moment = Instant.ofEpochMilli((seconds * 1000).toLong()).atZone(ZoneId.systemDefault())
-        return "%02d.%02d.%d %02d:%02d".format(moment.dayOfMonth, moment.monthValue, moment.year, moment.hour, moment.minute)
+        return io.github.veritasx1.linotes.data.Dates.stamp(seconds)
     }
 
     private fun SyncObject.text(key: String) = data.optString(key).takeIf { it != "null" }.orEmpty()
@@ -64,7 +63,7 @@ object Report {
                 status = names[card.data.optString("column")].orEmpty(),
                 priority = PRIORITIES.firstOrNull { it.first.isNotEmpty() && it.first == card.text("priority") }?.second.orEmpty(),
                 assignee = card.data.optInt("assignee").takeIf { it != 0 }?.let { sync.userName(it) }.orEmpty(),
-                due = runCatching { LocalDate.parse(card.text("due")) }.getOrNull()?.let { "%02d.%02d.%d".format(it.dayOfMonth, it.monthValue, it.year) }.orEmpty(),
+                due = runCatching { LocalDate.parse(card.text("due")) }.getOrNull()?.let(io.github.veritasx1.linotes.data.Dates::full).orEmpty(),
                 created = stamp(card.data.optDouble("created", 0.0)), done = stamp(card.data.optDouble("done_at", 0.0)),
                 commits = (0 until (commits?.length() ?: 0)).map { commits!!.getJSONObject(it).let { c -> c.optString("h") to c.optString("s") } },
                 impact = card.text("impact"), verification = card.text("verification"), version = card.text("version"),
@@ -82,7 +81,7 @@ object Report {
         val now = LocalDateTime.now()
         return Data(
             title = board?.data?.optString("name") ?: tr("Board"), dev = isDevBoard(board),
-            generated = "%02d.%02d.%d %02d:%02d".format(now.dayOfMonth, now.monthValue, now.year, now.hour, now.minute),
+            generated = io.github.veritasx1.linotes.data.Dates.stamp(now),
             columns = columns.map { column -> column.data.optString("name") to rows.filter { it.columnId == column.id } },
             rows = rows,
         )
@@ -195,13 +194,13 @@ object Report {
         }
     }
 
-    /** [fetch] returns the decrypted file of an evidence picture (null: leave it out); runs off the main thread. */
-    fun writePdf(report: Data, file: File, fetch: (String, String?) -> File? = { _, _ -> null }) {
+    /** [fetch] returns the decrypted content of an evidence picture (null: leave it out); runs off the main thread. */
+    fun writePdf(report: Data, file: File, fetch: (String, String?) -> ByteArray? = { _, _ -> null }) {
         val pdf = Pdf(report.dev, tr("{title} · Stand {generated}", "title" to report.title, "generated" to report.generated))
         pdf.text((if (report.dev) tr("Entwicklungsprojekt – Nachverfolgung") else tr("Aufgaben-Board")).uppercase(), 8f, true, pdf.accent, 2f)
         pdf.text(report.title, 20f, true, space = 2f)
         val counts = report.columns.joinToString(" · ") { "${it.first}: ${it.second.size}" }
-        pdf.text(tr("Stand {generated} · {size} Karten · {counts}", "generated" to report.generated, "size" to report.rows.size, "counts" to counts), 9f, color = pdf.grey, space = 12f)
+        pdf.text(trn("Stand {generated} · {n} Karte · {counts}", "Stand {generated} · {n} Karten · {counts}", report.rows.size, "generated" to report.generated, "counts" to counts), 9f, color = pdf.grey, space = 12f)
         pdf.rule()
         if (report.dev) {
             pdf.text(tr("Traceability-Matrix"), 13f, true, space = 6f)
@@ -227,7 +226,7 @@ object Report {
                     pdf.text(tr("Nachweise"), 9f, true, space = 2f)
                     for (record in row.evidence) {
                         val bitmap = record.image?.let { reference ->
-                            runCatching { fetch(reference, record.share) }.getOrNull()?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+                            runCatching { fetch(reference, record.share) }.getOrNull()?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
                         }
                         // Name, checksum and picture stay on one page.
                         if (bitmap != null) pdf.need(bitmap.height * minOf(1f, 240f / bitmap.height) + 40f)

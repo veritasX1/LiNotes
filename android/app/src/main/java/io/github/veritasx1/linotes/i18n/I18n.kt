@@ -39,7 +39,7 @@ object I18n {
     }
 
     /** Tests pin the language (gradle: systemProperty "linotes.language"). */
-    private val pinned: String? = System.getProperty("linotes.language")?.takeIf { it in LANGUAGES }
+    private var pinned: String? = System.getProperty("linotes.language")?.takeIf { it in LANGUAGES }
 
     fun language(): String = pinned ?: if (context == null) "de" else chosen ?: systemLanguage()
 
@@ -58,8 +58,9 @@ object I18n {
         return catalog
     }
 
-    /** For tests: use this catalogue instead of the asset. */
+    /** For tests: use this language and catalogue instead of the asset. */
     internal fun use(language: String, entries: JSONObject) {
+        pinned = language
         loaded = language
         catalog = entries
     }
@@ -107,14 +108,15 @@ fun tr(text: String, vararg values: Pair<String, Any?>): String {
 }
 
 /** Plural: German singular/plural as source ({n} is the count), translations by CLDR category. */
-fun trn(singular: String, plural: String, n: Number, vararg values: Pair<String, Any?>): String {
+fun trn(singular: String, plural: String, n: Number, vararg values: Pair<String, Any?>): String =
+    trnIn(I18n.language(), I18n.entries(), singular, plural, n, *values)
+
+internal fun trnIn(language: String, entries: JSONObject?, singular: String, plural: String, n: Number, vararg values: Pair<String, Any?>): String {
     val count = n.toLong()
-    if (I18n.language() == "de") return I18n.fill(if (count == 1L) singular else plural, arrayOf("n" to n, *values))
-    val entries = I18n.entries()
-    val entry = entries.opt(plural) ?: entries.opt(singular)
     val german = if (count == 1L) singular else plural
-    val text = when (entry) {
-        is JSONObject -> entry.optString(I18n.pluralCategory(count)).ifEmpty { entry.optString("other", german) }
+    if (language == "de" || entries == null) return I18n.fill(german, arrayOf("n" to n, *values))
+    val text = when (val entry = entries.opt(plural) ?: entries.opt(singular)) {
+        is JSONObject -> entry.optString(I18n.pluralCategory(count, language)).ifEmpty { entry.optString("other", german) }
         is String -> entry
         else -> german
     }

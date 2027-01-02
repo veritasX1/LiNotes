@@ -26,7 +26,7 @@ def in_thread(func):
 def test_stale_transaction_is_released():
     app = create_app(tempfile.mkdtemp())
     client = app.test_client()
-    _account, _identity, headers, _uid = register(client, app, "otto", "Olaf")
+    _account, _identity, headers, _uid = register(client, app, "otto", "Otto")
     store = app.store
     token = headers["Authorization"][7:]
     store.connect().execute("UPDATE sessions SET seen = 0")
@@ -48,3 +48,8 @@ def test_stale_transaction_is_released():
     # Über die App: nach jedem Request ist die Verbindung frei.
     assert client.get("/api/me", headers=headers).status_code == 200
     assert not store.connect().in_transaction
+
+
+if __name__ == "__main__":
+    test_stale_transaction_is_released()
+    print("ok")

@@ -62,8 +62,40 @@ def test_editor():
     assert editor.to_blocks()[1]["x"].endswith(" >>")
 
 
+def test_headings():
+    """694eaa2d, the same as in Android's LinksAndTagsTest."""
+    def note(note_id, title, *headings, when=1, **data):
+        return {"id": note_id, "data": {"modified": when, "body": [{"t": "title", "x": title}, *({"t": kind, "x": text} for kind, text in headings)], **data}}
+    notes = [note("r", "Reise", ("heading", "Vorbereitung"), ("subheading", "Packliste"), ("heading", "Packliste"), ("body", "Packen"), when=3),
+             note("g", "Garten", ("heading", "Packen der Beete"), when=2), note("w", "Weg", ("heading", "Packen"), trashed=1), note("e", "Geheim", ("heading", "Packliste"), enc="x")]
+
+    def found(query):
+        return [(n["id"], heading) for n, heading in model.heading_choices(notes, query)]
+    assert found("pack") == [("r", "Packliste"), ("g", "Packen der Beete")] and found("p") == [] == found("")
+    assert found("rei#") == [("r", "Vorbereitung"), ("r", "Packliste")] and found("Reise#pack") == [("r", "Packliste")]
+
+    editor = NoteEditor()
+    editor.note_title = {"r": "Reise"}.get
+    editor.load_blocks([{"t": "title", "x": "Plan"}, {"t": "body", "x": "siehe "}])
+    editor.buffer.place_cursor(editor.buffer.get_end_iter())
+    for text in (">", ">", "pack"):
+        editor.buffer.insert_at_cursor(text)
+    editor.finish_link("r", "Reise", "Packliste")
+    saved = editor.to_blocks()
+    assert saved[1] == {"t": "body", "x": "siehe Reise › Packliste ", "s": [[6, 23, "n:r"], [6, 23, "nh:Packliste"]]}, saved[1]
+    # The title stays current, the heading with it; typing behind it does not make it longer.
+    editor.note_title = {"r": "Radreise"}.get
+    editor.load_blocks(saved)
+    editor.buffer.place_cursor(editor.buffer.get_iter_at_offset(editor.buffer.get_char_count() - 1))
+    editor.buffer.insert_at_cursor("!")
+    assert editor.to_blocks()[1] == {"t": "body", "x": "siehe Radreise › Packliste! ", "s": [[6, 26, "n:r"], [6, 26, "nh:Packliste"]]}, editor.to_blocks()[1]
+    editor.load_blocks([{"t": "title", "x": "Plan"}, {"t": "body", "x": "Radreise", "s": [[0, 8, "n:r"]]}])
+    assert editor.to_blocks()[1]["s"] == [[0, 8, "n:r"]]
+    assert "underline='single'" in report.block_markup(saved[1])
+
+
 def test_web_address_after_image():
-    """Olafs Finding 02.10.: with a photo above, the last letter was not part of the link."""
+    """02.10.: with a photo above, the last letter was not part of the link."""
     editor = NoteEditor()
     editor.load_blocks([{"t": "title", "x": "Kameratest"}, {"t": "image", "f": None},
                         {"t": "divider"}, {"t": "body", "x": "http://exampleserver.lisoftware.de"}])
@@ -79,5 +111,6 @@ def test_web_address_after_image():
 if __name__ == "__main__":
     test_model()
     test_editor()
+    test_headings()
     test_web_address_after_image()
     print("ok – Notizen verlinken")

@@ -110,12 +110,15 @@ class Api(val server: String, var token: String? = null) {
 
     fun relayClose(channel: String) = request("DELETE", "/api/relay/$channel")
 
-    fun getObject(id: String) = request("GET", "/api/objects/$id")
+    fun getObject(id: String) = request("GET", "/api/objects/" + java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20"))
 
-    fun pull(since: Long, wait: Int = 0) = request("GET", "/api/sync?since=$since&wait=$wait", timeoutSeconds = wait + 20)
+    /** [epochs], [seen]: the starts of the server this phone knows, and the highest version it has. If the server does not have that any more
+     *  (an older backup was put back), the answer is only {"rewound": last common version, "epoch": ...}. */
+    fun pull(since: Long, wait: Int = 0, epochs: List<String> = emptyList(), seen: Long = 0) =
+        request("GET", "/api/sync?since=$since&wait=$wait&epochs=${epochs.joinToString(",")}&seen=$seen", timeoutSeconds = wait + 20)
 
-    fun push(changes: JSONArray): JSONArray =
-        request("POST", "/api/sync", JSONObject().put("changes", changes), timeoutSeconds = 40).getJSONArray("results")
+    fun push(changes: JSONArray, epochs: List<String> = emptyList(), seen: Long = 0): JSONObject =
+        request("POST", "/api/sync", JSONObject().put("changes", changes).put("epochs", epochs.joinToString(",")).put("seen", seen), timeoutSeconds = 40)
 
     /** [progress] gets (bytes sent, bytes total) while the body streams out. */
     fun upload(content: ByteArray, share: String?, progress: ((Long, Long) -> Unit)? = null): String {

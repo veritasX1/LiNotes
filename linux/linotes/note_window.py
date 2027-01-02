@@ -34,9 +34,9 @@ class NoteWindow(Adw.ApplicationWindow):
         self.editor.user_name = main.mention_name
         self.editor.mention_people = lambda: main.mention_people(self.note_id)
         self.editor.connect("edited", lambda _editor: self.save())
-        self.editor.connect("open-note", lambda _editor, target: (main.open_linked_note(target), main.present()))
+        self.editor.connect("open-note", lambda _editor, target, heading: (main.open_linked_note(target, heading), main.present()))
         self.editor.connect("link-requested", lambda editor: main.show_link_choice(editor, exclude=self.note_id))
-        self.editor.connect("open-file", lambda _editor, block: main.open_attachment(block, self.share))
+        self.editor.connect("open-file", lambda _editor, block: main.open_attachment(block, self.share, main.is_locked_note(self.note_id)))
         self.editor.connect("link-line", lambda editor, url: main.make_link_preview(editor, self.note_id, url))
 
         header = Adw.HeaderBar()
@@ -51,8 +51,10 @@ class NoteWindow(Adw.ApplicationWindow):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         column.append(self.date)
         column.append(self.editor)
-        from .editor import FootnoteList
+        from .editor import FootnoteList, LinkedFrom
         column.append(FootnoteList(self.editor))
+        self.linked_from = LinkedFrom(main.sync, self.editor)
+        column.append(self.linked_from)
         scroller = Gtk.ScrolledWindow(vexpand=True, child=Adw.Clamp(maximum_size=820, child=column))
         smoothscroll.enable(scroller)
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -60,6 +62,11 @@ class NoteWindow(Adw.ApplicationWindow):
 
         view = Adw.ToolbarView()
         view.add_top_bar(header)
+        # The main window may be covered or closed: a full disk is said where somebody writes (d3346941).
+        self.unsaved_banner = Adw.Banner(title=main.unsaved_banner.get_title(), use_markup=False)
+        view.add_top_bar(self.unsaved_banner)
+        main.sync.unsaved_listeners.append(self.show_unsaved)
+        self.show_unsaved()
         view.set_content(scroller)
         self.set_content(view)
 
@@ -72,6 +79,9 @@ class NoteWindow(Adw.ApplicationWindow):
         self.connect("close-request", self.on_close)
         if self.load():
             self.editor.grab_focus()
+
+    def show_unsaved(self):
+        self.unsaved_banner.set_revealed(self.main.sync.unsaved)
 
     def load(self, keep_cursor=False):
         """Show the note as it is stored; closes the window if it is gone, trashed or locked."""
@@ -86,6 +96,7 @@ class NoteWindow(Adw.ApplicationWindow):
             self.blocks = blocks
             self.editor.load_blocks(blocks, keep_cursor=keep_cursor)
         self.update_title(note)
+        self.linked_from.show_for(self.note_id)
         return True
 
     def update_title(self, note):
@@ -98,13 +109,14 @@ class NoteWindow(Adw.ApplicationWindow):
         blocks = self.editor.to_blocks()
         if blocks == self.blocks:
             return
-        self.blocks = blocks
-        self.main.store_note(self.note_id, blocks, self.editor)
+        before, self.blocks = self.blocks, blocks
+        self.main.store_note(self.note_id, blocks, self.editor, before)
         note = self.main.sync.get(self.note_id)
         if note:
             self.update_title(note)
 
     def on_sync_changed(self, ids):
+        self.linked_from.refresh()
         # Changed on another device: reload unless there are unsaved edits here.
         if self.note_id in ids and self.editor.edit_source is None:
             self.load(keep_cursor=True)
@@ -128,4 +140,6 @@ class NoteWindow(Adw.ApplicationWindow):
         if self.editor.edit_source is not None:
             self.editor.flush()
         self.main.note_windows.discard(self)
+        if self.show_unsaved in self.main.sync.unsaved_listeners:
+            self.main.sync.unsaved_listeners.remove(self.show_unsaved)
         return False

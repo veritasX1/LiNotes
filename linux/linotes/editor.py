@@ -20,13 +20,14 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, GObject, Graphene, Gtk, Pango
 
-from . import audio, calc, linkpreview, mathtex, model, syntax, textsize
+from . import audio, calc, hints, linkpreview, mathtex, model, syntax, textsize
+from .links import open_link
 from .table import NoteTable
-from .i18n import _
+from .i18n import _, one_decimal
 
 
 PARAGRAPHS = ("title", "heading", "subheading", "body", "mono", "quote",
-              "bullet", "dash", "number", "check", "code")
+              "bullet", "dash", "number", "check", "code") + hints.KINDS
 # Code colors (Profi-Funktion; only displayed, never stored as spans).
 SYNTAX_COLORS = {"keyword": (0.61, 0.32, 0.88), "string": (0.10, 0.58, 0.32), "comment": (0.52, 0.52, 0.55),
                  "number": (0.88, 0.48, 0.0)}
@@ -50,11 +51,15 @@ EXCLUSIVE = (tuple(HIGHLIGHTS), tuple(TEXT_COLORS), tuple(FONTS))
 INLINE = ("b", "i", "u", "s") + tuple(HIGHLIGHTS) + tuple(TEXT_COLORS) + tuple(FONTS)
 ALIGNMENTS = {"center": Gtk.Justification.CENTER, "right": Gtk.Justification.RIGHT}
 # Web addresses that become clickable links (trailing punctuation is not part of the address).
-# Web addresses, mail and phone links, and the way back into LiMail/LiCal (Zusammenspiel; Michelle 07.10., card 0cb30240).
+# Web addresses, mail and phone links, and the way back into LiMail/LiCal (Zusammenspiel; card 0cb30240).
 LINK = re.compile(r"(?:https?://|www\.|(?:mailto|tel):|(?:limail|lical|linotes)://)[^\s<>\"']+[^\s<>\"'.,;:!?)\]]")
 MAX_INDENT = 4
 INDENT = 26
 LIST_MARGIN = 30
+# Note boxes (b51e91a0): room beside the text for the sign and the chevron, and above and below the box.
+BOX_MARGIN = 48
+BOX_GAP = 4
+BOX_PAD = 8
 OBJECT = "￼"
 
 ACCENT = (0.90, 0.64, 0.0)
@@ -88,8 +93,42 @@ class FootnoteList(Gtk.Box):
         self.set_visible(bool(texts))
 
 
+class LinkedFrom(Gtk.Box):
+    """Under the note: "Verlinkt von" with the notes that link here (a4cbb82d). A click opens one, like a link in the text."""
+
+    def __init__(self, sync, editor):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_start=36, margin_end=36, margin_bottom=24, visible=False)
+        self.add_css_class("linked-from")
+        self.sync, self.editor, self.note_id, self.shown = sync, editor, None, None
+
+    def show_for(self, note_id):
+        self.note_id = note_id
+        self.refresh()
+
+    def refresh(self):
+        notes = model.linked_from(self.sync.objects("note"), self.note_id) if self.note_id else []
+        wanted = [(note["id"], model.note_title(note), model.short_date(model.modified(note))) for note in notes]
+        if wanted == self.shown:
+            return
+        self.shown = wanted
+        while (child := self.get_first_child()) is not None:
+            self.remove(child)
+        if wanted:
+            self.append(Gtk.Separator(margin_bottom=6))
+            self.append(Gtk.Label(label=_("Verlinkt von"), xalign=0, css_classes=["heading"]))
+        for note_id, title, when in wanted:
+            line = Gtk.Box(spacing=8)
+            line.append(Gtk.Label(label=title, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
+            line.append(Gtk.Label(label=when, css_classes=["dim-label"]))
+            button = Gtk.Button(child=line, css_classes=["flat"])
+            button.connect("clicked", lambda _b, target=note_id: self.editor.emit("open-note", target, ""))
+            self.append(button)
+        self.set_visible(bool(wanted))
+
+
 # Waveforms of recordings by file id (file ids never change content).
 WAVEFORMS = {}
+LENGTHS = {}          # of sounds whose block has none: attached, not recorded here (card 4be97e39). Only shown, the note stays as it is.
 
 
 class NoteEditor(Gtk.TextView):
@@ -100,7 +139,7 @@ class NoteEditor(Gtk.TextView):
         "style-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         # ">>" was typed: the window offers notes to link to.
         "link-requested": (GObject.SignalFlags.RUN_FIRST, None, ()),
-        "open-note": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        "open-note": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),          # id, heading or ""
         # A click on an attached file (argument: the file block).
         "open-file": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # A web address was finished alone on a line (Enter or pasted): the window may make a preview.
@@ -165,6 +204,51 @@ class NoteEditor(Gtk.TextView):
         self.pending_line_style = None
         self.pending_alignment = None
         self.edit_source = None
+        self.room = 0
+
+    # ========================================================
+    # WIDTH
+    # ========================================================
+
+    def do_measure(self, orientation, for_size):
+        """Tables, pictures and cards in the note never decide how wide the editor is: a wide one pushed the running
+        text out of the window as well (card 36566e39). They get the room there is – see fit_objects."""
+        least, natural, first, second = Gtk.TextView.do_measure(self, orientation, for_size)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            least = min(least, 200)
+            natural = max(least, natural)
+            first = second = -1   # only heights have a baseline
+        return least, natural, first, second
+
+    def do_size_allocate(self, width, height, baseline):
+        Gtk.TextView.do_size_allocate(self, width, height, baseline)
+        room = max(100, width - self.get_left_margin() - self.get_right_margin())
+        if room != self.room:
+            self.room = room
+            # Not from inside the allocation: it asks for a new one.
+            GLib.idle_add(self.fit_objects, priority=GLib.PRIORITY_HIGH_IDLE)
+
+    def fit_objects(self):
+        for entry in list(self.anchors.values()):
+            self.fit_object(entry)
+        return False
+
+    def fit_object(self, entry):
+        """Table, picture or card: as wide as it likes, at most the room beside the margins."""
+        if not self.room:
+            return
+        widget = entry["picture"]
+        if entry.get("table"):
+            entry["table"].fit(self.room)
+        elif getattr(widget, "wish", None):
+            width, height = widget.wish
+            fitting = min(width, self.room)
+            widget.set_size_request(fitting, height * fitting // width if height > 0 else height)
+
+    def wish_size(self, widget, width, height=-1):
+        widget.wish = (width, height)
+        fitting = min(width, self.room or width)
+        widget.set_size_request(fitting, height * fitting // width if height > 0 else height)
 
     # ========================================================
     # TAGS
@@ -194,12 +278,16 @@ class NoteEditor(Gtk.TextView):
         for kind, color in SYNTAX_COLORS.items():
             tag("syn-" + kind, foreground_rgba=rgba(*color))
         self.get_buffer().get_tag_table().lookup("syn-comment").set_property("style", Pango.Style.ITALIC)
-        tag("quote", left_margin=20, foreground_rgba=rgba(0.45, 0.45, 0.48), style=Pango.Style.ITALIC)
+        tag("quote", left_margin=20, foreground_rgba=quiet_text(), style=Pango.Style.ITALIC)
+        for name in hints.KINDS:
+            tag(name)
+        tag("box-first", pixels_above_lines=BOX_GAP + BOX_PAD)
+        tag("box-last", pixels_below_lines=BOX_GAP + BOX_PAD)
         for name in LISTS:
             tag(name)
         for level in range(1, MAX_INDENT + 1):
             tag(f"l{level}")
-        tag("checked", foreground_rgba=rgba(0.55, 0.55, 0.58))
+        tag("checked", foreground_rgba=quiet_text())
 
         tag("b", weight=Pango.Weight.BOLD)
         tag("i", style=Pango.Style.ITALIC)
@@ -231,6 +319,9 @@ class NoteEditor(Gtk.TextView):
         table = self.buffer.get_tag_table()
         for name in LISTS:
             table.lookup(name).set_property("left-margin", self.get_left_margin() + LIST_MARGIN)
+        for name in hints.KINDS:
+            table.lookup(name).set_property("left-margin", self.get_left_margin() + BOX_MARGIN)
+            table.lookup(name).set_property("right-margin", self.get_right_margin() + 12)
         for level in range(1, MAX_INDENT + 1):
             table.lookup(f"l{level}").set_property(
                 "left-margin", self.get_left_margin() + LIST_MARGIN + INDENT * level,
@@ -373,7 +464,7 @@ class NoteEditor(Gtk.TextView):
         self.highlight_code()
         GLib.idle_add(lambda: self.renumber_footnotes() and False)
         self.mark_links()
-        self.refold()
+        self.refold(editing=True)
         if self.edit_source is not None:
             GLib.source_remove(self.edit_source)
         self.edit_source = GLib.timeout_add(700, self.emit_edited)
@@ -486,8 +577,8 @@ class NoteEditor(Gtk.TextView):
             self.emit_style()
             return True
 
-        if style == "code" and not text.strip():
-            # An empty code line ends the code block (like an empty list item ends a list).
+        if style in ("code",) + hints.KINDS and not text.strip():
+            # An empty code line ends the code block (like an empty list item ends a list), an empty line in a note box the box.
             self.set_line_style(line, "body", 0, checked=False)
             self.emit_style()
             return True
@@ -511,7 +602,7 @@ class NoteEditor(Gtk.TextView):
         # The old line keeps its style; the new one continues lists, but
         # titles and headings are followed by normal text.
         self.set_line_style(line, style, level)
-        next_style = style if style in LISTS + ("mono", "quote", "body", "code") else "body"
+        next_style = style if style in LISTS + ("mono", "quote", "body", "code") + hints.KINDS else "body"
         # Inline styles of the split text stay where they were; new text is plain.
         self.set_line_style(new_line, next_style, level if next_style in LISTS else 0, checked=False)
         if style == "code":
@@ -538,7 +629,7 @@ class NoteEditor(Gtk.TextView):
             return False
         line = cursor.get_line()
         style = self.line_style(line)
-        if style in LISTS or style == "quote":
+        if style in LISTS + ("quote",) + hints.KINDS:
             # Backspace at the start of a list item removes the marker first.
             level = self.line_level(line)
             if level:
@@ -567,10 +658,17 @@ class NoteEditor(Gtk.TextView):
 
     def apply_paragraph(self, style):
         lines = list(self.selected_lines())
-        # Toggling a list style off returns to body text, like in Notes.
-        if style in LISTS and all(self.line_style(line) == style for line in lines):
+        # Toggling a list style or a note box off returns to body text, like in Notes.
+        if style in LISTS + hints.KINDS and all(self.line_style(line) == style for line in lines):
             style = "body"
+        if style in hints.KINDS + ("body",):
+            # A collapsed box is one thing: what is hidden in it changes along.
+            lines = sorted({other for line in lines for other in
+                            (range(line, self.section_end(line) + 1) if self.hint_kind(line) and self.is_collapsed(line) else (line,))})
         for line in lines:
+            if style not in hints.KINDS and self.hint_kind(line):
+                start, _end, with_break = self.line_bounds(line)
+                self.buffer.remove_tag_by_name("collapsed", start, with_break)
             level = self.line_level(line) if style in LISTS else 0
             self.set_line_style(line, style, level, checked=False if style != "check" else None)
         self.emit_style()
@@ -792,6 +890,11 @@ class NoteEditor(Gtk.TextView):
         url = self.get_buffer().get_text(start, end, False)
         return "https://" + url if url.startswith("www.") else url   # limail://, mailto: … stay as they are
 
+    def heading_at(self, x, y):
+        """The heading the note link under the pointer leads to, or None: the note itself."""
+        found, iterator = self.get_iter_at_location(*self.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y)))
+        return next((heading for tag in iterator.get_tags() if (heading := model.heading_target(tag.get_property("name")))), None) if found else None
+
     # ========================================================
     # LINKS TO OTHER NOTES (">>")
     # ========================================================
@@ -804,6 +907,8 @@ class NoteEditor(Gtk.TextView):
                 tag.set_property("foreground-rgba", accent_text())
             elif name == "calc" or name.startswith(model.MENTION):
                 tag.set_property("foreground-rgba", accent_text(strong=True))
+            elif name in ("quote", "checked"):
+                tag.set_property("foreground-rgba", quiet_text())
         self.buffer.get_tag_table().foreach(recolor, None)
 
     def note_link_tag(self, note_id):
@@ -814,6 +919,15 @@ class NoteEditor(Gtk.TextView):
             tag = Gtk.TextTag(name=model.NOTE_LINK + note_id)
             tag.set_property("foreground-rgba", accent_text())
             tag.set_property("underline", Pango.Underline.SINGLE)
+            table.add(tag)
+        return tag
+
+    def heading_link_tag(self, name):
+        """Lies on a note link that leads to a heading, named like the saved span ("nh:<text>"); the note link gives the looks."""
+        table = self.buffer.get_tag_table()
+        tag = table.lookup(name)
+        if tag is None:
+            tag = Gtk.TextTag(name=name)
             table.add(tag)
         return tag
 
@@ -928,6 +1042,8 @@ class NoteEditor(Gtk.TextView):
             return self.footnote_tag(name)
         if model.link_target(name):
             return self.note_link_tag(model.link_target(name))
+        if model.heading_target(name):
+            return self.heading_link_tag(name)
         return self.mention_tag(model.mention_target(name))
 
     def trim_note_links(self, start, end):
@@ -942,7 +1058,7 @@ class NoteEditor(Gtk.TextView):
                 # A footnote number never takes typed text (it is renumbered by itself).
                 self.buffer.remove_tag(self.buffer.get_tag_table().lookup(name), start, end)
                 continue
-            if not model.link_target(name) and model.mention_target(name) is None:
+            if not model.link_target(name) and not model.heading_target(name) and model.mention_target(name) is None:
                 continue
             tag = self.buffer.get_tag_table().lookup(name)
             before = start.copy()
@@ -961,7 +1077,7 @@ class NoteEditor(Gtk.TextView):
             return None
         return self.buffer.get_text(start, cursor, False)
 
-    def finish_link(self, note_id=None, title=None):
+    def finish_link(self, note_id=None, title=None, heading=None):
         """Replace ">>" (and what was typed after it) with a link to the note,
         or just forget the pending ">>" when note_id is None."""
         mark = self.link_start
@@ -980,12 +1096,15 @@ class NoteEditor(Gtk.TextView):
         offset = start.get_offset()
         if self.link_kind == "mention":
             title = "@" + title
+        title = model.link_text(title, heading)
         tag = self.note_link_tag(note_id) if self.link_kind == "note" else self.mention_tag(note_id)
         buffer.begin_user_action()
         buffer.delete(start, end)
         buffer.insert(buffer.get_iter_at_offset(offset), title)
         buffer.apply_tag(tag, buffer.get_iter_at_offset(offset),
                          buffer.get_iter_at_offset(offset + len(title)))
+        if heading:
+            buffer.apply_tag(self.heading_link_tag(model.HEADING_LINK + heading), buffer.get_iter_at_offset(offset), buffer.get_iter_at_offset(offset + len(title)))
         after = buffer.get_iter_at_offset(offset + len(title))
         if after.get_char() == " ":
             after.forward_char()
@@ -1061,10 +1180,57 @@ class NoteEditor(Gtk.TextView):
 
     def is_collapsed(self, line):
         start = self.buffer.get_iter_at_line(line)[1]
-        return start.has_tag(self.buffer.get_tag_table().lookup("collapsed")) and self.line_style(line) in FOLDABLE
+        return start.has_tag(self.buffer.get_tag_table().lookup("collapsed")) and (self.line_style(line) in FOLDABLE and self.has_text(line) or self.foldable_box(line))
+
+    def hint_kind(self, line):
+        """The kind of note box the line is in, or None. A picture or a table is never part of one."""
+        if self.buffer.get_iter_at_line(line)[1].get_child_anchor() is not None:
+            return None
+        style = self.line_style(line)
+        return style if style in hints.KINDS else None
+
+    def box_begins(self, line):
+        kind = self.hint_kind(line)
+        return kind is not None and (line == 0 or self.hint_kind(line - 1) != kind)
+
+    def foldable_box(self, line):
+        """The first line of a note box of at least two lines; empty, it cannot be collapsed (like a heading)."""
+        return self.box_begins(line) and self.has_text(line) and line + 1 < self.buffer.get_line_count() and self.hint_kind(line + 1) == self.hint_kind(line)
+
+    def boxes(self):
+        """The note boxes: [(first line, last line)] – found by their tags, so a note without any costs nothing."""
+        found = set()
+        table, (start, end) = self.buffer.get_tag_table(), self.buffer.get_bounds()
+        for kind in hints.KINDS:
+            tag, at = table.lookup(kind), start.copy()
+            while at.has_tag(tag) or at.forward_to_tag_toggle(tag):
+                if at.is_end():
+                    break
+                stop = at.copy()
+                stop.forward_to_tag_toggle(tag)
+                found.update(range(at.get_line(), stop.get_line() + 1))
+                at = stop
+        found.add(end.get_line())          # an empty last line has no tag yet
+        kinds = {line: kind for line in sorted(found) if (kind := self.hint_kind(line))}
+        boxes = []
+        for line, kind in kinds.items():
+            if boxes and boxes[-1][1] == line - 1 and kinds[line - 1] == kind:
+                boxes[-1][1] = line
+            else:
+                boxes.append([line, line])
+        return [tuple(box) for box in boxes]
+
+    def has_text(self, line):
+        """A heading or the first line of a note box without text is never collapsed: nobody would find what is below it (5778ce09, the same on Android)."""
+        return bool(self.buffer.get_text(*self.line_bounds(line)[:2], True).replace(OBJECT, "").strip())
 
     def section_end(self, line):
-        """Last line belonging to the section of the heading on line (line itself if empty)."""
+        """Last line belonging to the section of the heading or the note box on line (line itself if empty)."""
+        if self.box_begins(line):
+            kind, last = self.hint_kind(line), line
+            while last + 1 < self.buffer.get_line_count() and self.hint_kind(last + 1) == kind:
+                last += 1
+            return last
         rank = FOLDABLE.get(self.line_style(line))
         if rank is None:
             return line
@@ -1079,11 +1245,47 @@ class NoteEditor(Gtk.TextView):
             last -= 1
         return last
 
+    def outline(self):
+        """The headings of the note, also those in collapsed sections: [(line, 0 title … 2 subheading, text)] – none if there is only the title."""
+        found = []
+        for line in range(self.buffer.get_line_count()):
+            rank = RANKS.get(self.line_style(line))
+            if rank is not None:
+                start, end, _w = self.line_bounds(line)
+                if text := self.buffer.get_text(start, end, True).replace("\ufffc", "").strip():
+                    found.append((line, rank, text))
+        return found if any(rank for _line, rank, _text in found) else []
+
+    def show_heading(self, line):
+        """Put the cursor at this heading of outline(), at the top of the window; the collapsed sections around it open."""
+        for above in range(line):
+            if self.is_collapsed(above) and self.section_end(above) >= line:
+                self.toggle_fold(above)
+        self.buffer.place_cursor(self.line_bounds(line)[1])
+        self.grab_focus()
+
+        seen, rounds = [], iter(range(40))
+
+        def move():
+            """Again until nothing changes any more: a note just opened gets the height of its lines bit by bit, at first there is nowhere to scroll to."""
+            scroller = self.get_ancestor(Gtk.ScrolledWindow)
+            if scroller is None or self.current_line() != line:
+                return False                # closed, or they are somewhere else by now
+            place = self.get_iter_location(self.buffer.get_iter_at_line(line)[1])
+            _x, y = self.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, place.x, place.y)
+            found, point = self.compute_point(scroller.get_child(), Graphene.Point().init(0, y))
+            scroll = scroller.get_vadjustment()
+            if found:
+                scroll.set_value(min(scroll.get_value() + point.y - 12, scroll.get_upper() - scroll.get_page_size()))
+            seen.append((round(scroll.get_value()), round(scroll.get_upper())))
+            return next(rounds, None) is not None and (len(seen) < 4 or len(set(seen[-4:])) > 1)
+        GLib.timeout_add(60, move)          # opened sections are laid out first
+
     def toggle_fold(self, line):
         start, _end, with_break = self.line_bounds(line)
         if self.is_collapsed(line):
             self.buffer.remove_tag_by_name("collapsed", start, with_break)
-        else:
+        elif self.has_text(line):
             self.buffer.apply_tag_by_name("collapsed", start, with_break)
             # The cursor must not stay hidden inside the section.
             cursor = self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_line()
@@ -1093,17 +1295,41 @@ class NoteEditor(Gtk.TextView):
         self.refold()
         self.on_changed(self.buffer)
 
-    def refold(self):
-        """Hide the content of collapsed sections: whole lines including their line break
+    def seen_in(self, first, last):
+        """Whether text in the lines first to last is to be seen right now."""
+        folded = self.buffer.get_tag_table().lookup("folded")
+        at, end = self.buffer.get_iter_at_line(first)[1], self.line_bounds(last)[1]
+        while at.compare(end) < 0:
+            stop = at.copy()
+            if not stop.forward_to_tag_toggle(folded) or stop.compare(end) > 0:
+                stop = end.copy()
+            if not at.has_tag(folded) and self.buffer.get_text(at, stop, True).strip():
+                return True
+            at = stop
+        return False
+
+    def refold(self, editing=False):
+        """Hide the content of collapsed sections and note boxes: whole lines including their line break
         (GTK lays out each buffer line on its own, a visible break would leave an empty row)."""
         buffer = self.buffer
         start, end = buffer.get_bounds()
-        buffer.remove_tag_by_name("folded", start, end)
         collapsed = buffer.get_tag_table().lookup("collapsed")
+        if editing:
+            # c8d4b53b: what one sees and works on never vanishes – the section it got into opens. Before anything is hidden anew.
+            for line in range(buffer.get_line_count()):
+                if buffer.get_iter_at_line(line)[1].has_tag(collapsed) and self.is_collapsed(line):
+                    last = self.section_end(line)
+                    if last > line and self.seen_in(line + 1, last):
+                        first, _end, with_break = self.line_bounds(line)
+                        buffer.remove_tag(collapsed, first, with_break)
+        start, end = buffer.get_bounds()
+        buffer.remove_tag_by_name("folded", start, end)
         line = 0
         while line < buffer.get_line_count():
             first = buffer.get_iter_at_line(line)[1]
-            if first.has_tag(collapsed) and self.line_style(line) in FOLDABLE:
+            if first.has_tag(collapsed) and not self.has_text(line):
+                buffer.remove_tag(collapsed, first, self.line_bounds(line)[2])          # for good: typed anew it stays open
+            elif first.has_tag(collapsed) and self.is_collapsed(line):
                 last = self.section_end(line)
                 if last > line:
                     hide_from = buffer.get_iter_at_line(line + 1)[1]
@@ -1111,14 +1337,44 @@ class NoteEditor(Gtk.TextView):
                     buffer.apply_tag_by_name("folded", hide_from, hide_to)
                     line = last
             line += 1
+        # Room above the first and below the last line of a note box that is to be seen.
+        for name in ("box-first", "box-last"):
+            buffer.remove_tag_by_name(name, start, end)
+        for first, last in self.boxes():
+            for name, edge in (("box-first", first), ("box-last", first if self.is_collapsed(first) else last)):
+                from_, _e, to = self.line_bounds(edge)
+                buffer.apply_tag_by_name(name, from_, to)
         self.queue_draw()
 
-    def draw_chevron(self, cr, line, color):
+    def draw_boxes(self, cr, first, last):
+        """The note boxes behind the lines from first to last."""
+        dark = Adw.StyleManager.get_default().get_dark()
+        folded = self.buffer.get_tag_table().lookup("folded")
+        x, width = self.get_left_margin(), self.get_width() - self.get_left_margin() - self.get_right_margin()
+        for begin, end in self.boxes():
+            start = self.buffer.get_iter_at_line(begin)[1]
+            if end < first or begin > last or start.has_tag(folded):
+                continue
+            kind = self.hint_kind(begin)
+            top, height = self.get_line_yrange(start)
+            if not self.is_collapsed(begin):
+                y, more = self.get_line_yrange(self.buffer.get_iter_at_line(end)[1])
+                height = y + more - top
+            cr.set_source_rgba(*hints.ground(kind, dark))
+            hints.box(cr, x, top + BOX_GAP, width, height - 2 * BOX_GAP, True, True)
+            cr.fill()
+            location = self.get_iter_location(start)
+            center_y = location.y + location.height / 2
+            hints.draw(cr, kind, x + 17, center_y, 9, dark)
+            if end > begin and self.has_text(begin):
+                self.draw_chevron(cr, begin, None, x + 36, hints.color(kind, dark))
+
+    def draw_chevron(self, cr, line, color, x=None, tone=ACCENT):
         start = self.buffer.get_iter_at_line(line)[1]
         location = self.get_iter_location(start)
         center_y = location.y + location.height / 2
-        x = self.get_left_margin() - 16
-        cr.set_source_rgba(*ACCENT, 1.0)
+        x = self.get_left_margin() - 16 if x is None else x
+        cr.set_source_rgba(*tone, 1.0)
         cr.set_line_width(1.8)
         if self.is_collapsed(line):  # ›
             cr.move_to(x - 2, center_y - 5)
@@ -1149,9 +1405,9 @@ class NoteEditor(Gtk.TextView):
             if model.footnote_text(url) is not None:
                 self.edit_footnote(url)
             elif model.link_target(url):
-                self.emit("open-note", model.link_target(url))
+                self.emit("open-note", model.link_target(url), self.heading_at(x, y) or "")
             else:
-                Gtk.UriLauncher.new(url).launch(self.get_root(), None, None)
+                open_link(self, url)
             return
         buffer_x, buffer_y = self.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
         found, iterator = self.get_iter_at_location(buffer_x, buffer_y)
@@ -1159,6 +1415,10 @@ class NoteEditor(Gtk.TextView):
             over, iterator, _trailing = self.get_iter_at_position(buffer_x, buffer_y)
         line = iterator.get_line()
         if self.line_style(line) in FOLDABLE and buffer_x < self.get_left_margin() and self.section_end(line) > line:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.toggle_fold(line)
+            return
+        if self.foldable_box(line) and buffer_x < self.get_left_margin() + BOX_MARGIN:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             self.toggle_fold(line)
             return
@@ -1200,7 +1460,7 @@ class NoteEditor(Gtk.TextView):
         """Whether the heading on line has text below it to fold – section_end(line) > line, but
         stopping at the first such line instead of walking the whole section on every frame."""
         rank = FOLDABLE.get(self.line_style(line))
-        if rank is None:
+        if rank is None or not self.has_text(line):
             return False
         for other in range(line + 1, self.buffer.get_line_count()):
             other_rank = RANKS.get(self.line_style(other))
@@ -1211,9 +1471,13 @@ class NoteEditor(Gtk.TextView):
         return False
 
     def do_snapshot_layer(self, layer, snapshot):
+        visible = self.get_visible_rect()
+        if layer == Gtk.TextViewLayer.BELOW_TEXT:
+            boxes = snapshot.append_cairo(Graphene.Rect().init(visible.x, visible.y, visible.width, visible.height))
+            self.draw_boxes(boxes, self.get_line_at_y(visible.y)[0].get_line(), self.get_line_at_y(visible.y + visible.height)[0].get_line())
+            return
         if layer != Gtk.TextViewLayer.ABOVE_TEXT:
             return
-        visible = self.get_visible_rect()
         first = self.get_line_at_y(visible.y)[0].get_line()
         last = self.get_line_at_y(visible.y + visible.height)[0].get_line()
 
@@ -1319,7 +1583,7 @@ class NoteEditor(Gtk.TextView):
                         start_offset, end_offset, name = span
                     except ValueError:
                         continue
-                    if (name in INLINE or model.link_target(name) or model.mention_target(name) is not None
+                    if (name in INLINE or model.link_target(name) or model.heading_target(name) or model.mention_target(name) is not None
                             or model.footnote_text(name) is not None):
                         if name not in INLINE:
                             self.span_tag(name)
@@ -1342,7 +1606,7 @@ class NoteEditor(Gtk.TextView):
                 self.set_alignment(block["a"], [line])
             if kind == "code" and block.get("lang") in syntax.LANGUAGES:
                 self.set_code_language(block["lang"], [line])
-            if kind in FOLDABLE and block.get("z"):
+            if (kind in FOLDABLE or kind in hints.KINDS) and block.get("z"):
                 start, _end, with_break = self.line_bounds(line)
                 buffer.apply_tag_by_name("collapsed", start, with_break)
         buffer.end_irreversible_action()
@@ -1388,7 +1652,7 @@ class NoteEditor(Gtk.TextView):
                 block["l"] = level
             if block["t"] == "check":
                 block["c"] = self.line_checked(line)
-            if block["t"] in FOLDABLE and self.is_collapsed(line):
+            if self.is_collapsed(line):
                 block["z"] = True
             if self.line_alignment(line):
                 block["a"] = self.line_alignment(line)
@@ -1407,7 +1671,7 @@ class NoteEditor(Gtk.TextView):
         """Names of all tags that are saved as spans: inline styles plus note links, mentions, footnotes."""
         names = set(INLINE)
         self.buffer.get_tag_table().foreach(lambda tag: names.add(tag.get_property("name"))
-                                            if model.link_target(tag.get_property("name"))
+                                            if model.link_target(tag.get_property("name")) or model.heading_target(tag.get_property("name"))
                                             or model.mention_target(tag.get_property("name")) is not None
                                             or model.footnote_text(tag.get_property("name")) is not None else None)
         return names
@@ -1449,7 +1713,7 @@ class NoteEditor(Gtk.TextView):
         picture.set_can_shrink(True)
         picture.set_content_fit(Gtk.ContentFit.CONTAIN)
         picture.add_css_class("note-image")
-        picture.set_size_request(360, 220)
+        self.wish_size(picture, 360, 220)
         self.anchors[anchor] = {"file": file_id, "width": width, "picture": picture}
         self.add_child_at_anchor(picture, anchor)
         # A click opens the picture in the quick look instead of putting the cursor before it (900036dc).
@@ -1478,7 +1742,7 @@ class NoteEditor(Gtk.TextView):
         pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
         width = min(520, pixbuf.get_width())
         height = int(pixbuf.get_height() * width / max(1, pixbuf.get_width()))
-        picture.set_size_request(width, height)
+        self.wish_size(picture, width, height)
         picture.set_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
         return False
 
@@ -1566,7 +1830,7 @@ class NoteEditor(Gtk.TextView):
     def add_link(self, anchor, block):
         """A preview card like Apple's: picture, title, domain; a click opens the page."""
         card = Gtk.Box(spacing=12, css_classes=["file-card", "link-card"])
-        card.set_size_request(360, -1)
+        self.wish_size(card, 360)
         thumb = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, css_classes=["link-thumb"])
         thumb.set_size_request(72, 72)
         icon = Gtk.Image(icon_name="web-browser-symbolic", pixel_size=32, css_classes=["dim-label"])
@@ -1575,17 +1839,18 @@ class NoteEditor(Gtk.TextView):
         holder.add_named(thumb, "picture")
         card.append(holder)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True, spacing=2)
-        text.append(Gtk.Label(label=block.get("n") or block.get("dm") or block.get("u", ""), xalign=0, wrap=True, lines=2,
+        leads_to = linkpreview.leads_to(block)
+        text.append(Gtk.Label(label=block.get("n") or leads_to, xalign=0, wrap=True, lines=2,
                               ellipsize=Pango.EllipsizeMode.END, max_width_chars=40, css_classes=["heading"]))
         if block.get("ds"):
             text.append(Gtk.Label(label=block["ds"], xalign=0, wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END,
                                   max_width_chars=48, css_classes=["caption"]))
-        text.append(Gtk.Label(label=block.get("dm") or linkpreview.domain(block.get("u", "")), xalign=0,
+        text.append(Gtk.Label(label=leads_to, xalign=0,
                               css_classes=["dim-label", "caption"]))
         card.append(text)
         url = block.get("u") or block.get("x") or ""
         click = Gtk.GestureClick()
-        click.connect("released", lambda *_args: Gtk.UriLauncher(uri=url).launch(self.get_root(), None, None))
+        click.connect("released", lambda *_args: open_link(self, url))
         card.add_controller(click)
         menu = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
 
@@ -1622,7 +1887,7 @@ class NoteEditor(Gtk.TextView):
             self.add_recording(anchor, block)
             return
         card = Gtk.Box(spacing=12, css_classes=["file-card"])
-        card.set_size_request(360, -1)
+        self.wish_size(card, 360)
         preview = Gtk.Image.new_from_gicon(Gio.content_type_get_icon(Gio.content_type_from_mime_type(block.get("m") or "")
                                                                      or "application/octet-stream"))
         preview.set_pixel_size(40)
@@ -1653,7 +1918,7 @@ class NoteEditor(Gtk.TextView):
             threading.Thread(target=render, daemon=True).start()
 
     def add_recording(self, anchor, block):
-        """A recording as a message bubble like a voice message in Apple's Messages (Olaf's choice of
+        """A recording as a message bubble like a voice message in Apple's Messages (the choice of
         five designs, 900036dc): play/pause, the recording's waveform (a click jumps there) and its
         length. A click anywhere on the bubble plays or pauses – the cursor stays where it is."""
         title, subtitle = audio.recording_label(block)
@@ -1665,8 +1930,9 @@ class NoteEditor(Gtk.TextView):
         wave = Gtk.DrawingArea(content_width=audio.BARS * 5, content_height=28, valign=Gtk.Align.CENTER)
         wave.set_cursor_from_name("pointer")
         bubble.append(wave)
-        length = float(block.get("d") or 0)
-        time_label = Gtk.Label(label=audio.duration_text(length), css_classes=["audio-bubble-time", "numeric"], width_chars=4, xalign=1)
+        length = float(block.get("d") or LENGTHS.get(block.get("f")) or 0)
+        length_text = lambda: audio.duration_text(length) if length else ""          # noqa: E731 – unknown is not 0:00
+        time_label = Gtk.Label(label=length_text(), css_classes=["audio-bubble-time", "numeric"], width_chars=4, xalign=1)
         bubble.append(time_label)
         state = {"timer": None, "fraction": 0.0, "peaks": WAVEFORMS.get(block.get("f")), "pending": None}
 
@@ -1712,7 +1978,7 @@ class NoteEditor(Gtk.TextView):
                     GLib.source_remove(state["timer"])
                     state["timer"] = None
                 state["fraction"] = 0.0
-                time_label.set_label(audio.duration_text(length))
+                time_label.set_label(length_text())
                 wave.queue_draw()
 
         def toggle(*_args):
@@ -1758,14 +2024,21 @@ class NoteEditor(Gtk.TextView):
         if state["peaks"] is None and self.image_loader and block.get("f"):
             def measure():
                 try:
-                    peaks = audio.waveform(self.image_loader(block["f"]))
+                    peaks, seconds = audio.measure(self.image_loader(block["f"]))
                 except Exception as error:
                     print("LiNotes: Wellenform nicht lesbar:", error)
                     return
                 WAVEFORMS[block["f"]] = peaks
+                if seconds and not block.get("d"):
+                    LENGTHS[block["f"]] = seconds
 
                 def done():
+                    nonlocal length
                     state["peaks"] = peaks
+                    if not length:
+                        length = seconds
+                        if self.player.on_state is not show:          # while it plays, the label counts down
+                            time_label.set_label(length_text())
                     wave.queue_draw()
                 GLib.idle_add(lambda: done() and False)
             threading.Thread(target=measure, daemon=True).start()
@@ -1775,6 +2048,7 @@ class NoteEditor(Gtk.TextView):
         widget = NoteTable(model.table_rows(block), on_change=lambda: self.on_changed(self.buffer),
                            on_delete=lambda: self.delete_anchor_line(anchor))
         self.anchors[anchor] = {"table": widget, "picture": widget}
+        self.fit_object(self.anchors[anchor])
         self.add_child_at_anchor(widget, anchor)
         return widget
 
@@ -1959,7 +2233,7 @@ def file_details(block):
     """"PDF-Dokument · 1,2 MB" for the card."""
     size = int(block.get("b") or 0)
     if size >= 1024 * 1024:
-        amount = f"{size / 1024 / 1024:.1f} MB".replace(".", ",")
+        amount = f"{one_decimal(size / 1024 / 1024)} MB"
     elif size >= 1024:
         amount = f"{round(size / 1024)} KB"
     else:
@@ -1995,6 +2269,15 @@ def accent_text(strong=False):
     if not dark:
         return rgba(*ACCENT_TEXT_LIGHT)
     return rgba(*(ACCENT if strong else ACCENT_TEXT_DARK))
+
+
+def quiet_text():
+    """Quotes and ticked-off lines: grey, but 4.5:1 or better in light and dark (card 44438bfb)."""
+    try:
+        dark = Adw.StyleManager.get_default().get_dark()
+    except Exception:
+        dark = False
+    return rgba(0.66, 0.66, 0.69) if dark else rgba(0.42, 0.42, 0.45)
 
 
 def rgba(red, green, blue, alpha=1.0):

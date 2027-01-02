@@ -82,12 +82,23 @@ class MainActivity : FragmentActivity() {
     }
 
     // Photo straight from the camera: the camera app writes into a file we hand it.
-    private var pendingPhoto: Pair<java.io.File, (ByteArray, String) -> Unit>? = null
+    private var pendingPhoto: Pair<java.io.File, (ByteArray, String, () -> Unit) -> Unit>? = null
+    private val ui get() = getSharedPreferences("ui", MODE_PRIVATE)
     private val photo = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        val (file, callback) = pendingPhoto ?: return@registerForActivityResult
+        // Android may have ended LiNotes, or built this window anew, while the camera was open: the place was written down (card ee856e8b).
+        val noted = ui.getString(SyncEngine.CAMERA_FILE, null)
+        val place = ui.getString(SyncEngine.CAMERA_PLACE, null)?.let { JSONObject(it) }
+        val file = pendingPhoto?.first ?: java.io.File(java.io.File(cacheDir, "photos"), noted ?: return@registerForActivityResult)
+        val callback: (ByteArray, String, () -> Unit) -> Unit = pendingPhoto?.second ?: { bytes, mime, onKept ->
+            if (place != null && state.signedIn) AppState.Place(place.getString("to"), place.getString("list"), place.getString("title")).let {
+                state.attach(it, mime, bytes, state.blockFor(it, mime, bytes, photo = true), onKept)
+            }
+        }
         pendingPhoto = null
-        if (taken && file.length() > 0) readInBackground({ file.readBytes().also { file.delete() } }) { bytes -> bytes?.let { callback(it, "image/jpeg") } }
-        else file.delete()
+        fun over() { file.delete(); ui.edit().remove(SyncEngine.CAMERA_FILE).remove(SyncEngine.CAMERA_PLACE).apply() }
+        if (taken && file.length() > 0) readInBackground({ file.readBytes() }) { bytes ->
+            if (bytes != null) callback(bytes, "image/jpeg") { over() } else state.toastLater(tr("Das Foto ließ sich nicht lesen."))
+        } else over()
     }
 
     private var pendingSave: Pair<ByteArray, (Boolean) -> Unit>? = null
@@ -149,13 +160,15 @@ class MainActivity : FragmentActivity() {
             pendingImage = callback
             picker.launch("image/*")
         }
-        state.takePhoto = { callback ->
+        state.takePhoto = { place, callback ->
             // The app declares the camera permission (QR codes), so the camera app needs it granted too.
             state.requestCamera { granted ->
-                if (!granted) state.toastLater(tr("Ohne Kamera-Erlaubnis kein Foto."))
+                if (!granted) state.toastLater(tr("LiNotes darf die Kamera nicht benutzen. Erlaube es in den Einstellungen deines Handys."))
                 else {
                     val file = java.io.File(java.io.File(cacheDir, "photos").apply { mkdirs() }, "foto-${System.currentTimeMillis()}.jpg")
                     pendingPhoto = file to callback
+                    ui.edit().putString(SyncEngine.CAMERA_FILE, file.name)
+                        .putString(SyncEngine.CAMERA_PLACE, JSONObject().put("to", place.to).put("list", place.list).put("title", place.title).toString()).commit()
                     photo.launch(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file))
                 }
             }
@@ -164,8 +177,13 @@ class MainActivity : FragmentActivity() {
             pendingFile = callback
             filePicker.launch(arrayOf("*/*"))
         }
+        state.launchLink = { address ->
+            // Not everything has an app, and Android refuses file addresses altogether.
+            if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(address))) }.isFailure)
+                state.toastLater(tr("Keine App zum Öffnen von „{name}“.", "name" to address.take(80)))
+        }
         state.openFile = { file, mime ->
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", state.sync.attachments.give(file))
             val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
                 .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             try {
@@ -184,7 +202,7 @@ class MainActivity : FragmentActivity() {
             opener.launch(arrayOf("*/*"))
         }
         state.shareFile = { file, mime, title ->
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", state.sync.attachments.give(file))
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .putExtra(Intent.EXTRA_SUBJECT, title).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(send, title))
@@ -224,9 +242,15 @@ class MainActivity : FragmentActivity() {
                 state.sync.stop()
             }
         })
-        handleShare(intent)
-        handleNewNote(intent)
-        handleOpenNote(intent)
+        if (savedInstanceState == null) {
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {          // c46b2541: from the recent apps the same request comes again
+                handleShare(intent)
+                handleNewNote(intent)
+                handleToday(intent)
+                handleOpenNote(intent)
+            }
+        } else if (!state.entered) savedInstanceState.getStringArrayList(WHEREABOUTS)?.let { state.restoreWhereabouts(it) }   // ended in the background; the intent is done already
+        state.entered = true
         setContent { LiNotesApp(state) }
         // @-mentions arrive as notifications (Android 13+ asks once, only if something is shared).
         if (Build.VERSION.SDK_INT >= 33 && state.signedIn &&
@@ -236,10 +260,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(WHEREABOUTS, state.whereabouts())
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShare(intent)
         handleNewNote(intent)
+        handleToday(intent)
         handleOpenNote(intent)
     }
 
@@ -261,7 +291,17 @@ class MainActivity : FragmentActivity() {
         intent.action = null
     }
 
+    /** The note for today from the app shortcut. */
+    private fun handleToday(intent: Intent?) {
+        if (intent?.action != ACTION_TODAY || !state.signedIn) return
+        state.tab = 0
+        io.github.veritasx1.linotes.ui.openToday(state)
+        intent.action = null
+    }
+
     companion object {
+        private const val WHEREABOUTS = "whereabouts"
+        const val ACTION_TODAY = "io.github.veritasx1.linotes.TODAY"
         const val ACTION_NEW_NOTE = "io.github.veritasx1.linotes.NEW_NOTE"
         const val ACTION_OPEN_NOTE = "io.github.veritasx1.linotes.OPEN_NOTE"
         const val EXTRA_NOTE = "note"

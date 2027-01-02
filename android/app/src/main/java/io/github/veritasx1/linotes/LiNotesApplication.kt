@@ -5,7 +5,7 @@ import io.github.veritasx1.linotes.data.BiometricStore
 import io.github.veritasx1.linotes.data.SyncEngine
 import io.github.veritasx1.linotes.ui.AppState
 
-class LiNotesApplication : Application() {
+open class LiNotesApplication : Application() {
     lateinit var state: AppState
         private set
 

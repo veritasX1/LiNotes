@@ -16,24 +16,17 @@
 .lang-foot a[aria-current] { color: inherit; }
 @media (max-width: 900px) { .lang-switch { display: none; } }
 </style>
-<script>
-(function () {
-  try {
-    if (document.referrer.indexOf(location.origin) === 0) return;
-    var l = ((navigator.languages && navigator.languages[0]) || navigator.language || "").slice(0, 2).toLowerCase();
-    if (l === "de") return;
-    location.replace((l === "fr" ? "fr/" : "en/") + location.pathname.split("/").pop() + location.hash);
-  } catch (e) {}
-})();
-</script><!--/lang-->
+<!--/lang-->
 <link rel="stylesheet" href="/leiste.css">
 <script src="/leiste.js" defer></script>
 </head>
 <body>
+<style>.sprung{position:fixed;left:12px;top:-80px;z-index:1000;padding:12px 18px;border-radius:12px;background:#1f62d0;color:#fff;font-weight:600}.sprung:focus{top:8px}</style><a class="sprung" href="#inhalt">Zum Inhalt springen</a>
 
 <div class="apps">
   <nav class="wrap" aria-label="Projekte">
     <a class="apps-start" href="https://lisoftware.de/">LiSoftware</a>
+    <a class="apps-ueber" href="https://lisoftware.de/ueber/">Über uns</a>
     <a href="https://lisoftware.de/linotes/" aria-current="page">LiNotes</a>
     <a href="https://lisoftware.de/lichat/">LiChat</a>
     <a href="https://lisoftware.de/prevux/">Prevux</a>
@@ -41,8 +34,15 @@
     <a href="https://lisoftware.de/licida/">LiCida</a>
     <a href="https://lisoftware.de/lical/">LiCal</a>
     <a href="https://lisoftware.de/lidio/">LiDio</a>
-  <!--lang--><span class="lang-switch"><a href="beispiel-automotive.html" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/beispiel-automotive.html" hreflang="en" lang="en">EN</a><a href="fr/beispiel-automotive.html" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
+    <a href="https://lisoftware.de/limby/">LiMby</a>
+    <a href="https://lisoftware.de/limail/">LiMail</a>
+    <a href="https://lisoftware.de/limap/">LiMap</a>
+    <a href="https://lisoftware.de/licam/">LiCam</a>
+    <a href="https://lisoftware.de/liburn/">LiBurn</a>
+    <a href="https://lisoftware.de/lilaunch/">LiLaunch</a>
+    <a href="https://lisoftware.de/liflow/">LiFlow</a>
   </nav>
+  <!--lang--><span class="lang-switch"><a href="beispiel-automotive.html" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/beispiel-automotive.html" hreflang="en" lang="en">EN</a><a href="fr/beispiel-automotive.html" hreflang="fr" lang="fr">FR</a></span><!--/lang-->
 </div>
 
 <header class="nav">
@@ -61,7 +61,7 @@
   </div>
 </header>
 
-<main>
+<main id="inhalt">
 
 <section class="hero">
   <div class="wrap">
@@ -310,6 +310,7 @@
     </div>
   </div>
 <!--lang--><div class="wrap lang-foot"><a href="beispiel-automotive.html" hreflang="de" lang="de" aria-current="true">DE</a><a href="en/beispiel-automotive.html" hreflang="en" lang="en">EN</a><a href="fr/beispiel-automotive.html" hreflang="fr" lang="fr">FR</a></div><!--/lang-->
+<!--impressum--><div class="wrap" style="text-align:center;padding-top:18px;font-size:14px"><a href="https://lisoftware.de/ueber/" style="display:inline-block;padding:8px 10px">Über LiSoftware</a><a href="https://lisoftware.de/projektplan/linotes/" style="display:inline-block;padding:8px 10px">Projektplan</a><a href="https://lisoftware.de/impressum/" style="display:inline-block;padding:8px 10px">Impressum</a></div><!--/impressum-->
 </footer>
 
 <script src="site.js"></script>

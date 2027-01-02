@@ -43,13 +43,14 @@ import org.json.JSONObject
 /** Edit a table (like Apple's): cells in a grid; rows and columns are added or removed next to
  *  the selected cell. "Fertig" saves, deleting removes the table from the note. */
 @Composable
-fun TableEditor(block: JSONObject, onDone: (JSONObject?) -> Unit) {
+fun TableEditor(block: JSONObject, onKeep: (JSONObject) -> Unit = {}, onDone: (JSONObject?) -> Unit) {
     val colors = palette
     var rows by remember { mutableStateOf(Model.tableRows(block)) }
     var selected by remember { mutableStateOf(0 to 0) }
     var focusAfterChange by remember { mutableStateOf<Pair<Int, Int>?>(0 to 0) }
     var confirmDelete by remember { mutableStateOf(false) }
     fun save() = onDone(Model.tableBlock(rows))
+    OnLeaving { if (rows != Model.tableRows(block)) onKeep(Model.tableBlock(rows)) }
     fun change(new: List<List<String>>, focus: Pair<Int, Int>) {
         rows = new
         selected = focus.first.coerceIn(0, new.lastIndex) to focus.second.coerceIn(0, new[0].lastIndex)

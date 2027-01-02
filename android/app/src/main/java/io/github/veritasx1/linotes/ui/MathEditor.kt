@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,22 +48,23 @@ import org.json.JSONObject
 /** Editing a formula (Profi-Funktion): LaTeX source above, the set formula live below – like the
  *  popover on Ubuntu. Returns the new block, or null to delete it. */
 @Composable
-fun MathEditor(block: JSONObject, onDone: (JSONObject?) -> Unit, onCancel: () -> Unit) {
-    Dialog(onDismissRequest = onCancel) { MathEditorContent(block, onDone, onCancel) }
+fun MathEditor(block: JSONObject, onKeep: (JSONObject) -> Unit, onDone: (JSONObject?) -> Unit, onCancel: () -> Unit) {
+    Dialog(onDismissRequest = onCancel) { MathEditorContent(block, onDone, onCancel, onKeep = onKeep) }
 }
 
 /** The dialog's content (on its own so tests can show it – Robolectric never idles a text field in a Dialog). */
 @Composable
-fun MathEditorContent(block: JSONObject, onDone: (JSONObject?) -> Unit, onCancel: () -> Unit, picture: Boolean = false) {
+fun MathEditorContent(block: JSONObject, onDone: (JSONObject?) -> Unit, onCancel: () -> Unit, picture: Boolean = false, onKeep: (JSONObject) -> Unit = {}) {
     val colors = palette
     var source by remember { mutableStateOf(block.optString("x")) }
+    OnLeaving { if (source.isNotBlank() && source != block.optString("x")) onKeep(JSONObject(block.toString()).put("x", source)) }
     val focus = remember { FocusRequester() }
     val density = LocalDensity.current
     val sizePx = with(density) { 20.dp.toPx() }
     val formula = remember(source) { if (source.isBlank()) null else MathDraw.layout(source, sizePx) }
     run {
         Column(Modifier.width(330.dp).clip(RoundedCornerShape(14.dp)).background(if (colors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F2))) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp)) {
                 Text(tr("Formel (LaTeX)"), style = Type.headline, color = colors.label)
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(colors.surface).padding(8.dp)) {
@@ -101,20 +104,10 @@ fun MathEditorContent(block: JSONObject, onDone: (JSONObject?) -> Unit, onCancel
                 }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Row(Modifier.fillMaxWidth().height(46.dp), horizontalArrangement = Arrangement.Center) {
-                Box(Modifier.weight(1f).fillMaxSize().clickable { onDone(null) }, contentAlignment = Alignment.Center) {
-                    Text(tr("Löschen"), style = Type.body, color = colors.red)
-                }
-                Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
-                Box(Modifier.weight(1f).fillMaxSize().clickable(onClick = onCancel), contentAlignment = Alignment.Center) {
-                    Text(tr("Abbrechen"), style = Type.body, color = colors.accentText)
-                }
-                Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
-                Box(Modifier.weight(1f).fillMaxSize().clickable { onDone(JSONObject(block.toString()).put("x", source)) },
-                    contentAlignment = Alignment.Center) {
-                    Text(tr("Fertig"), style = Type.headline, color = colors.accentText)
-                }
-            }
+            val delete = DialogButton(tr("Löschen"), colors.red) { onDone(null) }; val cancel = DialogButton(tr("Abbrechen"), onClick = onCancel)
+            // One below the other, „Abbrechen“ is the lowest.
+            DialogButtons((if (largeText) listOf(cancel, delete) else listOf(delete, cancel)) + listOf(
+                DialogButton(tr("Fertig"), bold = true) { onDone(JSONObject(block.toString()).put("x", source)) }))
         }
         if (!picture) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     }

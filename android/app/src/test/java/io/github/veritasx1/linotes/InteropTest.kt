@@ -14,29 +14,26 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class InteropTest {
 
-    private val scratch = File("/tmp/claude-1000/-home-user/307e9b08-3ef7-4558-9ee3-51920f668e56/scratchpad")
-
     @Test
     fun vaultFromLinuxOpensOnAndroid() {
-        val sample = JSONObject(File(scratch, "vault_py.json").readText())
+        val sample = JSONObject(Interop.read("linux-tresor.json"))
         val key = Vault.unlock(sample.getJSONObject("vault"), "mein-geheimnis")
         val body = Vault.openBody(key, sample.getJSONObject("box"))
         assertEquals("Geheim äöü", body.getJSONObject(0).getString("x"))
-        // And the other direction: Android creates, Linux checks (see python step).
+        // And the other direction: Android creates, Linux checks (linux/tests/test_interop.py).
         val (vault, androidKey) = Vault.create("android-geheim", "")
         val box = Vault.sealBody(androidKey, JSONArray().put(JSONObject().put("t", "title").put("x", "Von Android ß")))
-        File(scratch, "vault_android.json").writeText(JSONObject().put("vault", vault).put("box", box).toString())
+        Interop.write("android-tresor.json", JSONObject().put("vault", vault).put("box", box).toString(1))
     }
 
     @Test
     fun wrongPasswordIsRejected() {
-        val sample = JSONObject(File(scratch, "vault_py.json").readText())
+        val sample = JSONObject(Interop.read("linux-tresor.json"))
         var rejected = false
         try { Vault.unlock(sample.getJSONObject("vault"), "falsch") } catch (error: Vault.WrongPassword) { rejected = true }
         assertTrue(rejected)

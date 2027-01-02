@@ -9,25 +9,19 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gdk, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango
 
-from . import model
+from . import deleting, model, plans
 from . import smoothscroll
 from . import uploads
-from .dialogs import ask_text, confirm, error_text
-from .icons import drag_autoscroll, icon_button
+from .dialogs import ask_text, error_text
+from .icons import button_row, drag_autoscroll, icon_button, icon_menu_button
 from .lists import share_label
-from .i18n import _
+from . import dates
+from .i18n import _, file_size, ngettext
 
 
 MAX_ATTACHMENT = 24 * 1024 * 1024    # as for notes: the server takes 25 MB with encryption
-
-
-def human_size(size):
-    for unit in (_("Bytes"), "KB", "MB"):
-        if size < 1024 or unit == "MB":
-            return f"{size:.0f} {unit}" if unit != "MB" else f"{size:.1f} MB".replace(".", ",")
-        size /= 1024
 
 
 # About two lines in a 280 px column (titles are larger than the notes preview). Cut in Python: GTK's
@@ -47,7 +41,7 @@ LABEL_COLORS = [
 
 
 def set_comment_text(label, text, colors):
-    """The preview with each comment head in its person's colour (way C, Olaf 07.10.) – plain without colours."""
+    """The preview with each comment head in its person's colour (way C) – plain without colours."""
     heads = [h for h in model.comment_heads(text, line_start=False) if h[2] in colors] if colors else []
     if not heads:
         label.set_use_markup(False)
@@ -95,7 +89,7 @@ def due_label(day):
         return _("Morgen")
     if delta == -1:
         return _("Gestern")
-    return day.strftime("%d.%m.")
+    return plans.short_date(day)
 
 
 class CoverPicture(Gtk.Picture):
@@ -117,6 +111,9 @@ class CardWidget(Gtk.Box):
         self.board = board
         self.card_id = card["id"]
         data = card["data"]
+        self.source = card["data"]
+        self.signature = self.signature_of(board, card)
+        self.surroundings = self.around(board, card)
         self.add_css_class("board-card")
         self.set_cursor_from_name("pointer")
 
@@ -204,6 +201,33 @@ class CardWidget(Gtk.Box):
         drag.connect("drag-begin", self.on_drag_begin)
         self.add_controller(drag)
 
+    @staticmethod
+    def signature_of(board, card):
+        """Everything the card shows. Equal = the widget can stay as it is (card 32d99168)."""
+        data = card["data"]
+        files = data.get("files") or []
+        cover = next((item["f"] for item in files if is_image(item)), None)
+        return (data.get("title"), model.clip_text(data.get("notes") or "", NOTES_CHARS), data.get("color"), data.get("priority"),
+                data.get("due"), data.get("done_at"), tuple(item.get("n") for item in files), cover, card.get("share") if cover else None,
+                data.get("assignee"))
+
+    @staticmethod
+    def around(board, card):
+        """What it shows apart from the card's own data."""
+        person = card["data"].get("assignee")
+        return board.card_context(card["data"].get("column")), board.sync.user_name(person) if person else None
+
+    def shows(self, card):
+        """Is this widget still right for [card]? A long note is only looked at when the card really changed."""
+        if self.surroundings != self.around(self.board, card):
+            return False
+        if card["data"] is self.source:
+            return True
+        if self.signature != self.signature_of(self.board, card):
+            return False
+        self.source = card["data"]
+        return True
+
     def on_prepare(self, source, x, y):
         return Gdk.ContentProvider.new_for_value(GObject.Value(GObject.TYPE_STRING, "card:" + self.card_id))
 
@@ -221,7 +245,7 @@ class ColumnWidget(Gtk.Box):
             return self.WIDTH, self.WIDTH, -1, -1
         return Gtk.Box.do_measure(self, orientation, for_size)
 
-    def __init__(self, board, column, cards):
+    def __init__(self, board, column):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.board = board
         self.column_id = column["id"]
@@ -231,10 +255,11 @@ class ColumnWidget(Gtk.Box):
         self.set_valign(Gtk.Align.START)
 
         header = Gtk.Box(spacing=6)
-        title = Gtk.Label(label=column["data"].get("name", "Spalte"), xalign=0)
+        title = Gtk.Label(xalign=0)
         title.add_css_class("column-title")
         header.append(title)
-        count = Gtk.Label(label=str(len(cards)))
+        self.title = title
+        count = Gtk.Label()
         count.add_css_class("column-count")
         header.append(count)
         self.count = count
@@ -246,8 +271,6 @@ class ColumnWidget(Gtk.Box):
         self.append(header)
 
         self.cards_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        for card in cards:
-            self.cards_box.append(CardWidget(board, card))
         self.append(self.cards_box)
 
         self.add_entry = Gtk.Entry(placeholder_text=_("Karte hinzufügen …"))
@@ -260,6 +283,27 @@ class ColumnWidget(Gtk.Box):
         target.connect("enter", lambda *_args: (self.add_css_class("drop-target"), Gdk.DragAction.MOVE)[1])
         target.connect("leave", lambda *_args: self.remove_css_class("drop-target"))
         self.add_controller(target)
+
+    def update(self, column, cards, widgets):
+        """Show [cards]: widgets that are still right stay (or move here), only changed cards are built anew.
+        [widgets]: card id -> widget of the whole board."""
+        self.title.set_label(column["data"].get("name", "Spalte"))
+        self.count.set_label(str(len(cards)))
+        previous = None
+        for card in cards:
+            widget = widgets.get(card["id"])
+            if widget is None or not widget.shows(card):
+                fresh = CardWidget(self.board, card)
+                if widget is not None:
+                    widget.get_parent().remove(widget)
+                widgets[card["id"]] = widget = fresh
+            if widget.get_parent() is not self.cards_box:
+                if widget.get_parent() is not None:
+                    widget.get_parent().remove(widget)
+                self.cards_box.insert_child_after(widget, previous)
+            elif widget.get_prev_sibling() is not previous:
+                self.cards_box.reorder_child_after(widget, previous)
+            previous = widget
 
     def column_menu(self):
         popover = Gtk.Popover()
@@ -310,36 +354,50 @@ class BoardView(Gtk.Box):
         self.sync = window.sync
         self.board_id = None
         self.comment_colors = {}
+        self.context = ()
+        self.last_column = None
 
         header = Gtk.Box(spacing=8)
         header.set_margin_start(20)
         header.set_margin_end(20)
         header.set_margin_top(16)
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        self.title = Gtk.Label(xalign=0)
+        self.title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.title.add_css_class("list-title")
         titles.append(self.title)
-        self.subtitle = Gtk.Label(xalign=0)
+        self.subtitle = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.subtitle.add_css_class("dim-label")
         titles.append(self.subtitle)
         header.append(titles)
+        self.header, buttons = header, button_row(8)
+        header.append(buttons)
         # A magnifier finds cards by id, title, notes, fields, commits … (Strg+F while a board is open).
         search = icon_button("search", _("Karten suchen (Strg+F)"))
         search.set_valign(Gtk.Align.CENTER)
         search.connect("clicked", lambda _button: self.start_search())
-        header.append(search)
+        buttons.append(search)
         # Person with plus = invite people (as in Apple's apps); the tray with the arrow exports.
         people = icon_button("share", _("Personen hinzufügen …"))
         people.set_valign(Gtk.Align.CENTER)
         people.connect("clicked", lambda _button: self.window.share(self.board_id))
-        header.append(people)
+        buttons.append(people)
         export = icon_button("export", _("Bericht exportieren (PDF oder CSV) …"))
         export.set_valign(Gtk.Align.CENTER)
         export.connect("clicked", lambda _button: self.window.export_board(self.board_id))
-        header.append(export)
+        buttons.append(export)
+        choices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.sorts = {}
+        for key, label in model.CARD_SORTS:
+            choice = Gtk.CheckButton(label=label, group=self.sorts.get(""))
+            choice.connect("toggled", lambda button, key=key: button.get_active() and self.set_sort(key))
+            self.sorts[key] = choice
+            choices.append(choice)
+        self.sort_menu = icon_menu_button("more", _("Ansicht und Sortierung"), Gtk.Popover(child=choices))
+        self.sort_menu.set_valign(Gtk.Align.CENTER)
+        buttons.append(self.sort_menu)
         add_column = Gtk.Button(label=_("Spalte hinzufügen"), valign=Gtk.Align.CENTER)
         add_column.connect("clicked", lambda _button: self.add_column())
-        header.append(add_column)
+        buttons.append(add_column)
         self.append(header)
 
         self.query = ""
@@ -384,7 +442,20 @@ class BoardView(Gtk.Box):
             key=lambda column: column["data"].get("order", 0),
         )
 
+    def sort(self):
+        """How this board shows its cards; one this version does not know is their own order."""
+        chosen = (self.board() or {"data": {}})["data"].get("sort")
+        return chosen if chosen in dict(model.CARD_SORTS) else ""
+
+    def set_sort(self, key):
+        board = self.board()
+        if board is None or key == self.sort():
+            return
+        data = {name: value for name, value in board["data"].items() if name != "sort"}
+        self.sync.put("board", {**data, "sort": key} if key else data, board.get("share"), self.board_id)
+
     def cards(self, column_id):
+        """In their own order, whatever is shown."""
         return sorted(
             (card for card in self.sync.objects("card")
              if card["data"].get("column") == column_id and not card["data"].get("archived")),
@@ -392,14 +463,34 @@ class BoardView(Gtk.Box):
         )
 
     def is_last_column(self, column_id):
-        columns = self.columns()
-        return bool(columns) and columns[-1]["id"] == column_id
+        return self.last_column is not None and self.last_column == column_id
+
+    def card_context(self, column_id):
+        """What a card shows apart from its own data: kind of board, colours of the people, today, last column."""
+        return self.context, self.is_last_column(column_id)
+
+    def affected(self, ids):
+        """Does a change of these objects show on this board? (Deleted objects no longer say where they belonged.)"""
+        shown = {self.board_id} | {column.column_id for column in self.column_widgets()} | {card.card_id for _c, card in self.card_widgets()}
+        for object_id in ids:
+            if object_id in shown:
+                return True
+            obj = self.sync.get(object_id)
+            if obj is not None and (obj["kind"] == "share" or obj["data"].get("board") == self.board_id):
+                return True
+        return False
 
     def show(self, board_id):
-        if board_id != self.board_id:
+        other = board_id != self.board_id
+        if other:
             self.search_bar.set_search_mode(False)
+            for column in list(self.column_widgets()):
+                self.columns_box.remove(column)
         self.board_id = board_id
         self.refresh()
+        if other:
+            self.scroller.get_hadjustment().set_value(0)
+            self.scroller.get_vadjustment().set_value(0)
 
     # --- search ---------------------------------------------------
 
@@ -411,14 +502,20 @@ class BoardView(Gtk.Box):
         self.query = text.strip()
         self.apply_search()
 
-    def card_widgets(self):
+    def column_widgets(self):
         column = self.columns_box.get_first_child()
         while column is not None:
+            following = column.get_next_sibling()
+            yield column
+            column = following
+
+    def card_widgets(self):
+        for column in self.column_widgets():
             card = column.cards_box.get_first_child()
             while card is not None:
+                following = card.get_next_sibling()
                 yield column, card
-                card = card.get_next_sibling()
-            column = column.get_next_sibling()
+                card = following
 
     def apply_search(self):
         """Hide the cards that do not match; the columns count hits of their cards."""
@@ -438,7 +535,7 @@ class BoardView(Gtk.Box):
                 column.set_visible(not self.query)
             column = column.get_next_sibling()
         found = sum(shown for shown, _total in hits.values())
-        self.search_hits.set_label((_("{found} Treffer", found=found) if found != 1 else _("1 Treffer")) if self.query else "")
+        self.search_hits.set_label(ngettext("{n} Treffer", "{n} Treffer", found) if self.query else "")
 
     def open_first_hit(self):
         for _column, widget in self.card_widgets():
@@ -447,54 +544,47 @@ class BoardView(Gtk.Box):
                 return
 
     def refresh(self):
+        """Bring the shown board up to date. Columns and cards that did not change keep their widgets: building all
+        anew took a second with 137 cards, at every change by anybody (card 32d99168). So the scroll position, the
+        entry somebody is typing in and its focus stay by themselves."""
         board = self.board()
         if board is None:
             return
         self.title.set_label(board["data"].get("name", "Board"))
+        self.title.set_tooltip_text(self.title.get_label())
         self.comment_colors = model.comment_colors(self.sync, self.board_id)
-        # Neuaufbau (auch durch eigene Änderungen, die vom Server zurückkommen)
-        # darf weder Scrollposition noch das gerade benutzte Eingabefeld verlieren.
-        typing = None
-        hadj, vadj = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
-        scroll = (hadj.get_value(), vadj.get_value())
-        root = self.get_root()
-        focus = root.get_focus() if root else None
-        total = 0
-        child = self.columns_box.get_first_child()
-        while child is not None:
-            following = child.get_next_sibling()
-            entry = child.add_entry
-            # Der Fokus liegt im inneren Gtk.Text des Eingabefelds.
-            focused = focus is not None and (focus is entry or focus.is_ancestor(entry))
-            if focused or entry.get_text():
-                typing = (child.column_id, entry.get_text(), entry.get_position(), focused)
-            self.columns_box.remove(child)
-            child = following
-        for column in self.columns():
-            cards = self.cards(column["id"])
-            total += len(cards)
-            self.columns_box.append(ColumnWidget(self, column, cards))
+        dev = self.is_dev()
+        sort = self.sort()
+        self.sorts[sort].set_active(True)
+        self.context = (dev, tuple(sorted(self.comment_colors.items())), datetime.date.today())
+        columns = self.columns()
+        self.last_column = columns[-1]["id"] if columns else None
+        cards = {column["id"]: [] for column in columns}
+        for card in self.sync.objects("card"):
+            if card["data"].get("column") in cards and not card["data"].get("archived"):
+                cards[card["data"]["column"]].append(card)
+        shown = {column.column_id: column for column in self.column_widgets()}
+        widgets = {widget.card_id: widget for _column, widget in self.card_widgets()}
+        wanted = {card["id"] for some in cards.values() for card in some}
+        for card_id in [card_id for card_id in widgets if card_id not in wanted]:
+            widget = widgets.pop(card_id)
+            widget.get_parent().remove(widget)
+        previous = None
+        for column in columns:
+            widget = shown.pop(column["id"], None)
+            if widget is None:
+                widget = ColumnWidget(self, column)
+                self.columns_box.insert_child_after(widget, previous)
+            elif widget.get_prev_sibling() is not previous:
+                self.columns_box.reorder_child_after(widget, previous)
+            widget.update(column, model.sort_cards(cards[column["id"]], sort), widgets)
+            previous = widget
+        for widget in shown.values():       # deleted columns, after their cards found a new place
+            self.columns_box.remove(widget)
         where = share_label(self.sync, board)
-        self.subtitle.set_label(_("{total} Karten · {where}", total=total, where=where) + (_(" · Entwicklungsprojekt") if self.is_dev() else ""))
+        self.subtitle.set_label(ngettext("{n} Karte · ", "{n} Karten · ", len(wanted)) + where + (_(" · Entwicklungsprojekt") if dev else ""))
         if self.query:
-            self.apply_search()  # a rebuild (sync) keeps the search
-        self.restore_scroll(scroll, typing[0] if typing and typing[3] else None)
-        if typing:
-            # Erst nach dem Layout lässt sich das neue Feld fokussieren.
-            self.focus_add(*typing)
-            GLib.idle_add(lambda: (self.focus_add(*typing), False)[1])
-
-    def restore_scroll(self, scroll, column_id=None):
-        def apply():
-            self.scroller.get_hadjustment().set_value(scroll[0])
-            vadj = self.scroller.get_vadjustment()
-            vadj.set_value(scroll[1])
-            if column_id:
-                # Wer gerade Karten eintippt, behält das Eingabefeld im Blick.
-                self.reveal_add(column_id)
-            return False
-        apply()
-        GLib.idle_add(apply)
+            self.apply_search()  # changed cards and new ones follow the search
 
     def reveal_add(self, column_id):
         child = self.columns_box.get_first_child()
@@ -510,16 +600,10 @@ class BoardView(Gtk.Box):
         if bottom > vadj.get_value() + vadj.get_page_size():
             vadj.set_value(min(bottom - vadj.get_page_size(), vadj.get_upper() - vadj.get_page_size()))
 
-    def focus_add(self, column_id, text="", position=-1, focus=True):
-        child = self.columns_box.get_first_child()
-        while child is not None:
-            if child.column_id == column_id:
-                entry = child.add_entry
-                entry.set_text(text)
-                if focus:
-                    entry.grab_focus_without_selecting()
-                    entry.set_position(position)
-            child = child.get_next_sibling()
+    def focus_add(self, column_id):
+        for column in self.column_widgets():
+            if column.column_id == column_id:
+                column.add_entry.grab_focus_without_selecting()
 
     # --- actions ------------------------------------------------
 
@@ -537,6 +621,12 @@ class BoardView(Gtk.Box):
         if card is None:
             return
         others = [c for c in self.cards(column_id) if c["id"] != card_id]
+        if self.sort():
+            # Its place follows from the sorting; the own order stays as it is, a card from another column goes to its end.
+            if card["data"].get("column") == column_id:
+                self.window.toast(_("Zum Verschieben „Eigene Reihenfolge“ wählen."))
+                return
+            index = len(others)
         index = max(0, min(index, len(others)))
         before = others[index - 1]["data"].get("order", 0) if index > 0 else None
         after = others[index]["data"].get("order", 0) if index < len(others) else None
@@ -549,6 +639,10 @@ class BoardView(Gtk.Box):
         else:
             order = (before + after) / 2
         self.sync.update(card_id, order=order, **model.move_fields(self.sync, card, column_id))
+
+    def set_narrow(self, narrow):
+        """The name keeps a line of its own, the buttons stand below it (card fb296ff4)."""
+        self.header.set_orientation(Gtk.Orientation.VERTICAL if narrow else Gtk.Orientation.HORIZONTAL)
 
     def add_column(self):
         def create(name, _choice):
@@ -576,16 +670,9 @@ class BoardView(Gtk.Box):
         self.sync.emit({self.board_id})
 
     def delete_column(self, column_id):
-        cards = self.cards(column_id)
-
-        def remove():
-            for card in cards:
-                self.sync.delete(card["id"], notify=False)
-            self.sync.delete(column_id)
-
-        confirm(self.window, _("Spalte löschen?"),
-                _("Die Spalte und ihre {count} Karten werden gelöscht.", count=len(cards)) if cards else _("Die leere Spalte wird gelöscht."),
-                _("Löschen"), remove)
+        column = self.sync.get(column_id)
+        if column is not None:
+            deleting.ask_delete(self.window, self.sync, column)
 
     def edit_card(self, card_id):
         card = self.sync.get(card_id)
@@ -601,6 +688,7 @@ class CardDialog(Adw.Dialog):
         self.sync = board.sync
         self.card_id = card["id"]
         data = card["data"]
+        self.opened = dict(data)    # what this dialog started from (card bb77f3d7)
         self.set_content_width(460)
 
         view = Adw.ToolbarView()
@@ -734,7 +822,7 @@ class CardDialog(Adw.Dialog):
 
         actions = Adw.PreferencesGroup()
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
-        delete = Gtk.Button(label=_("Karte löschen"))
+        delete = Gtk.Button(label=_("Karte löschen …"))
         delete.add_css_class("destructive-action")
         delete.connect("clicked", lambda _button: self.delete())
         buttons.append(delete)
@@ -778,11 +866,11 @@ class CardDialog(Adw.Dialog):
         share = card.get("share")
         add_label, _title, hint, remove_label = self.ATTACH_KINDS[key]
         for index, item in enumerate(card["data"].get(key) or []):
-            subtitle = human_size(item.get("b") or 0)
+            subtitle = file_size(item.get("b") or 0)
             if key == "evidence":
                 details = [subtitle]
                 if item.get("at"):
-                    details.append(datetime.datetime.fromtimestamp(item["at"]).strftime("%d.%m.%Y %H:%M"))
+                    details.append(dates.stamp(item["at"]))
                 if item.get("by") is not None:
                     details.append(self.sync.user_name(item["by"]))
                 if item.get("h"):
@@ -809,7 +897,7 @@ class CardDialog(Adw.Dialog):
             row.connect("activated", lambda _r, it=item: self.board.window.open_attachment(it, share))
             group.add(row)
             rows.append(row)
-        add = Adw.ButtonRow(title=add_label, start_icon_name="mail-attachment-symbolic")
+        add = Adw.ButtonRow(use_markup=False, title=add_label, start_icon_name="mail-attachment-symbolic")
         add.connect("activated", lambda _r: self.choose_files(key))
         group.add(add)
         rows.append(add)
@@ -877,14 +965,23 @@ class CardDialog(Adw.Dialog):
         if card is None:
             return
         items = list(card["data"].get(key) or [])
-        if 0 <= index < len(items):
-            removed = items.pop(index)
-            self.sync.update(self.card_id, **{key: items})
-            self.fill_files(key)
-            self.board.window.toast(_("„{name}“ entfernt", name=removed.get('n', 'Datei')))
+        if not 0 <= index < len(items):
+            return
+        file = items[index].get("f")
+
+        def remove():
+            # By what it is, not by its place: the list may change while the question stands.
+            card = self.card()
+            items = list(card["data"].get(key) or []) if card else []
+            place = next((i for i, item in enumerate(items) if item.get("f") == file), None)
+            if place is not None:
+                items.pop(place)
+                self.sync.update(self.card_id, **{key: items})
+                self.fill_files(key)
+        deleting.ask_remove(self, items[index].get("n") or _("Datei"), _("Die Datei wird von der Karte gelöscht."), remove)
 
     def text_group(self, page, title, text, hint):
-        group = Adw.PreferencesGroup(title=title, description=hint)
+        group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title), description=GLib.markup_escape_text(hint or ""))
         view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR)
         view.get_buffer().set_text(text)
         view.set_size_request(-1, 70)
@@ -901,7 +998,7 @@ class CardDialog(Adw.Dialog):
         """Development projects: card id, version, linked commits and who moved
         the card where, when."""
         group = Adw.PreferencesGroup(title=_("Nachverfolgung"))
-        ident = Adw.ActionRow(title=_("Karten-ID"), subtitle=card["id"])
+        ident = Adw.ActionRow(use_markup=False, title=_("Karten-ID"), subtitle=card["id"])
         ident.set_subtitle_selectable(True)
         copy = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, tooltip_text=_("Kurz-ID kopieren"))
         copy.add_css_class("flat")
@@ -912,7 +1009,7 @@ class CardDialog(Adw.Dialog):
         group.add(self.version_row)
         commits = card["data"].get("commits") or []
         for commit in commits:
-            row = Adw.ActionRow(title=commit.get("s", ""), subtitle=_("Commit ") + commit.get("h", ""))
+            row = Adw.ActionRow(use_markup=False, title=commit.get("s", ""), subtitle=_("Commit ") + commit.get("h", ""))
             row.set_subtitle_selectable(True)
             group.add(row)
         if not commits:
@@ -922,8 +1019,8 @@ class CardDialog(Adw.Dialog):
             group.add(Adw.ActionRow(title=_("Verlauf"), subtitle=_("Noch kein Verlauf – er beginnt mit dem nächsten Verschieben.")))
         for step in reversed(history):
             moment = datetime.datetime.fromtimestamp(step.get("at", 0))
-            row = Adw.ActionRow(title=step.get("n") or _("Spalte"),
-                                subtitle=f"{moment:%d.%m.%Y %H:%M} · {self.sync.user_name(step.get('by'))}")
+            row = Adw.ActionRow(use_markup=False, title=step.get("n") or _("Spalte"),
+                                subtitle=f"{dates.stamp(moment)} · {self.sync.user_name(step.get('by'))}")
             group.add(row)
         return group
 
@@ -960,21 +1057,28 @@ class CardDialog(Adw.Dialog):
                 buffer = view.get_buffer()
                 fields[key] = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False).strip() or None
             fields["version"] = self.version_row.get_text().strip() or None
-        if column and column != card["data"].get("column"):
-            fields.update(model.move_fields(self.sync, card, column))
+        if column and column != self.opened.get("column"):
+            fields.update(model.move_fields(self.sync, {"data": self.opened}, column))
             others = self.board.cards(column)
             fields["order"] = (others[-1]["data"].get("order", 0) + 1) if others else 1
-        if any(card["data"].get(key) != value for key, value in fields.items()):
-            self.sync.update(self.card_id, **fields)
+        # Only what was changed in here. Everything else may have been changed by others while the dialog was open –
+        # writing all fields put the old text back over a comment someone had just added (card bb77f3d7).
+        changed = {key: value for key, value in fields.items() if self.opened.get(key) != value}
+        if changed:
+            self.sync.put_over(self.card_id, self.opened, {**self.opened, **changed})
+            self.sync.emit({self.card_id})
 
     def delete(self):
-        self.deleted = True
-        self.sync.delete(self.card_id)
-        self.close()
+        def gone():
+            self.deleted = True
+            self.close()
+        card = self.card()
+        if card is not None:
+            deleting.ask_delete(self, self.sync, card, gone)
 
 
 class CommentColorsDialog(Adw.Dialog):
-    """„Farben der Personen“ (development projects, way C, Olaf 07.10.): which colour each person's comment heads
+    """„Farben der Personen“ (development projects, way C): which colour each person's comment heads
     have on this board – kept in the board, so everyone who sees it sees the same."""
 
     CHOICES = [(None, _("Keine")), ("purple", _("Lila")), ("pink", _("Pink")), ("orange", _("Orange")),
@@ -993,7 +1097,7 @@ class CommentColorsDialog(Adw.Dialog):
         keys = [key for key, _label in self.CHOICES]
         self.rows = {}
         for name in model.comment_names(sync, board_id):
-            row = Adw.ComboRow(title=name, model=Gtk.StringList.new([label for _key, label in self.CHOICES]))
+            row = Adw.ComboRow(use_markup=False, title=name, model=Gtk.StringList.new([label for _key, label in self.CHOICES]))
             row.set_selected(keys.index(chosen.get(name)) if chosen.get(name) in keys else 0)
             row.connect("notify::selected", lambda _row, _p: self.save())
             group.add(row)

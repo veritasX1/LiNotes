@@ -99,6 +99,38 @@ def main():
     assert buffer.get_iter_at_mark(buffer.get_insert()).get_offset() == 3, "Cursor ist gesprungen"
     editor.player.stop()
     assert editor.player.on_state is None
+
+    # Attached, so without a length of its own (card 4be97e39): read from the sound and shown, the note stays as it is.
+    def label_of(shown):
+        found, todo = [], [shown]
+        while todo:
+            widget = todo.pop()
+            found += [widget] if isinstance(widget, Gtk.Label) and widget.has_css_class("audio-bubble-time") else []
+            child = widget.get_first_child()
+            while child is not None:
+                todo.append(child)
+                child = child.get_next_sibling()
+        return found[0].get_label()
+    real, editor.image_loader = editor.image_loader, lambda file_id: folder / ("kaputt.ogg" if file_id == "srv1:kaputt" else "pause.wav")
+    (folder / "kaputt.ogg").write_bytes(b"kein Ton")
+    attached = [{"t": "title", "x": "Angehängt"}, {"t": "file", "f": "srv1:alt", "n": "alt.wav", "m": "audio/x-wav", "b": 9},
+                {"t": "file", "f": "srv1:kaputt", "n": "kaputt.ogg", "m": "audio/ogg", "b": 8}]
+    for _again in range(2):          # opened once more: known already
+        editor.load_blocks(attached)
+        settle(1.5)
+        shown = [label_of(entry["picture"]) for entry in editor.anchors.values() if "player" in entry]
+        assert sorted(shown) == ["", "0:04"], shown
+    _toggle, show = next(entry["player"] for entry in editor.anchors.values() if "player" in entry and label_of(entry["picture"]))
+    played = next(entry["picture"] for entry in editor.anchors.values() if "player" in entry and label_of(entry["picture"]))
+    click(played)
+    settle(1.2)
+    assert editor.player.on_state is show and label_of(played) in ("0:02", "0:03"), label_of(played)
+    editor.player.stop()
+    settle(0.2)
+    assert label_of(played) == "0:04", label_of(played)
+    assert [{k: v for k, v in b.items() if v is not None} for b in editor.to_blocks()] == attached, editor.to_blocks()
+    editor.image_loader = real
+    editor.load_blocks(blocks)
     assert [{k: v for k, v in b.items() if v is not None} for b in editor.to_blocks()] == blocks, editor.to_blocks()
     window.destroy()
     print("ok – Bilder und Aufnahmen antippen")

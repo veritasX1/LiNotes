@@ -10,6 +10,7 @@ from .i18n import _
 SECTIONS = [
     (_("Allgemein"), [
         (_("Neue Notiz"), "<Control>n"),
+        (_("Tagesnotiz"), "<Control>t"),
         (_("Neuer Ordner"), "<Control><Shift>n"),
         (_("Suchen (im Board: Karten suchen)"), "<Control>f"),
         (_("Notiz duplizieren"), "<Control>d"),
@@ -19,7 +20,7 @@ SECTIONS = [
         (_("Textgröße größer / kleiner / normal"), "<Control>plus <Control>minus <Control>0"),
         (_("Als PDF exportieren"), "<Control><Shift>e"),
         (_("Drucken"), "<Control>p"),
-        (_("Gesperrte Notizen sperren"), "<Control><Alt>l"),
+        (_("Entsperrte Notizen wieder sperren"), "<Control><Alt>l"),
         (_("Tastenkürzel anzeigen"), "<Control>question F1"),
         (_("Beenden"), "<Control>q"),
     ]),

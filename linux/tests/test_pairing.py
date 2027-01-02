@@ -34,8 +34,8 @@ def register(app, url, username):
 
 def test_link_and_verify():
     app, url = start_server()
-    olaf_account, olaf_identity, otto, olaf_id = register(app, url, "otto")
-    anna_account, anna_identity, erika, anna_id = register(app, url, "erika")
+    otto_account, otto_identity, otto, otto_id = register(app, url, "otto")
+    erika_account, erika_identity, erika, erika_id = register(app, url, "erika")
 
     # --- link a new device with the right code ---
     new = pairing.NewDeviceLink(Api(url), "otto", "Ubuntu-Test")
@@ -44,9 +44,9 @@ def test_link_and_verify():
     thread.start()
     channel = otto.channels()[0]
     assert channel["purpose"] == "link"
-    pairing.approve_link(otto, channel["channel"], new.code, olaf_account)
+    pairing.approve_link(otto, channel["channel"], new.code, otto_account)
     thread.join(10)
-    assert result["secret"] == olaf_account.secret
+    assert result["secret"] == otto_account.secret
 
     # --- a wrong code fails on both sides and reveals nothing ---
     new = pairing.NewDeviceLink(Api(url), "otto", "Angreifer")
@@ -62,7 +62,7 @@ def test_link_and_verify():
     channel = [c for c in otto.channels() if c["channel"] == new.channel][0]
     wrong = "000000" if new.code != "000000" else "111111"
     try:
-        pairing.approve_link(otto, channel["channel"], wrong, olaf_account)
+        pairing.approve_link(otto, channel["channel"], wrong, otto_account)
         outcome["old"] = "ok"
     except pairing.PairingError as error:
         outcome["old"] = str(error)
@@ -71,37 +71,37 @@ def test_link_and_verify():
 
     # --- verify each other ---
     users = otto.me()["users"]
-    show = pairing.VerifyShow(otto, anna_id)
+    show = pairing.VerifyShow(otto, erika_id)
     got = {}
-    thread = threading.Thread(target=lambda: got.update(otto=show.wait(olaf_identity.public, users)))
+    thread = threading.Thread(target=lambda: got.update(otto=show.wait(otto_identity.public, users)))
     thread.start()
     request = [c for c in erika.channels() if c["purpose"] == "verify"][0]
-    assert request["from"] == olaf_id
-    got["erika"] = pairing.verify_enter(erika, request["channel"], show.code, olaf_id, anna_identity.public, users)
+    assert request["from"] == otto_id
+    got["erika"] = pairing.verify_enter(erika, request["channel"], show.code, otto_id, erika_identity.public, users)
     thread.join(10)
-    assert got["otto"] == e2e.fingerprint(anna_identity.public)
-    assert got["erika"] == e2e.fingerprint(olaf_identity.public)
+    assert got["otto"] == e2e.fingerprint(erika_identity.public)
+    assert got["erika"] == e2e.fingerprint(otto_identity.public)
 
     # --- a server that swaps keys is detected ---
     fake = e2e.Identity()
-    tampered = [dict(u, identity=fake.public) if u["id"] == anna_id else u for u in users]
-    show = pairing.VerifyShow(otto, anna_id)
+    tampered = [dict(u, identity=fake.public) if u["id"] == erika_id else u for u in users]
+    show = pairing.VerifyShow(otto, erika_id)
     caught = {}
-    def olaf_side():
+    def otto_side():
         try:
-            show.wait(olaf_identity.public, tampered)
+            show.wait(otto_identity.public, tampered)
             caught["otto"] = "trusted"
         except pairing.PairingError as error:
             caught["otto"] = str(error)
-    thread = threading.Thread(target=olaf_side)
+    thread = threading.Thread(target=otto_side)
     thread.start()
     request = [c for c in erika.channels() if c["channel"] == show.channel][0]
     try:
-        pairing.verify_enter(erika, request["channel"], show.code, olaf_id, anna_identity.public, users)
+        pairing.verify_enter(erika, request["channel"], show.code, otto_id, erika_identity.public, users)
     except pairing.PairingError:
         pass
     thread.join(10)
-    assert "stimmt nicht" in caught["otto"], caught
+    assert "passt nicht zu dem" in caught["otto"], caught
     print("Koppeln und Verifizieren: alle Tests bestanden")
 
 

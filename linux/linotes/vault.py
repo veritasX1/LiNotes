@@ -61,6 +61,45 @@ def create_vault(password, hint=""):
     }, key
 
 
+def keep_former(data, new_key, former):
+    """Keeps the key of the password before, and those before that, sealed with the new one (21bc1cb8): a note that still comes with an old
+    key – this computer died while sending, another device was offline – can be opened. Newest first, twin of Vault.kt."""
+    data["frueher"] = [seal(new_key, b64(key)) for key in former]
+
+
+def former(vault, key):
+    keys = []
+    for box in (vault or {}).get("frueher") or []:
+        try:
+            old = unb64(open_box(key, box))
+        except Exception:
+            continue
+        if len(old) == 32:
+            keys.append(old)
+    return keys
+
+
+def open_any(key, box, vault):
+    """With the key of now, else with one from before. Raises when none of them fits."""
+    try:
+        return open_box(key, box)
+    except Exception:
+        for old in former(vault, key):
+            try:
+                return open_box(old, box)
+            except Exception:
+                continue
+        raise
+
+
+def fits(vault, key):
+    """Is this still the key of the password there is now? Another device may have changed it."""
+    try:
+        return open_box(key, vault["check"]) == CHECK
+    except Exception:
+        return False
+
+
 def unlock(vault, password):
     key = derive(password, unb64(vault["salt"]), int(vault.get("iter", ITERATIONS)))
     try:

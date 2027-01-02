@@ -9,8 +9,14 @@ Categories=Office;Utility;GTK;
 Keywords=Notizen;Notes;Einkaufsliste;Kanban;Aufgaben;
 StartupNotify=true
 StartupWMClass=io.github.veritasx1.LiNotes
-Actions=new-note;
+Actions=new-note;today;
 
 [Desktop Action new-note]
 Name=Neue Notiz
 Exec=@EXEC@ --neue-notiz
+
+[Desktop Action today]
+Name=Heute
+Name[en]=Today
+Name[fr]=Aujourd’hui
+Exec=@EXEC@ --heute

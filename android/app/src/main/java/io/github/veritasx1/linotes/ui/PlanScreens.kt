@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import io.github.veritasx1.linotes.data.Plans
 import io.github.veritasx1.linotes.data.SyncObject
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.veritasx1.linotes.data.Dates
 import java.io.File
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -66,13 +68,6 @@ import java.time.temporal.IsoFields
 
 private fun planColor(name: String?, alpha: Float = 1f): Color =
     Color(Plans.COLORS[name] ?: Plans.COLORS.getValue("grey")).copy(alpha = alpha)
-
-private fun german(date: LocalDate) = "%02d.%02d.%d".format(date.dayOfMonth, date.monthValue, date.year)
-
-private fun parseGerman(text: String): LocalDate? = try {
-    val (d, m, y) = text.trim().split(".").map { it.trim().toInt() }
-    LocalDate.of(if (y < 100) 2000 + y else y, m, d)
-} catch (error: Exception) { null }
 
 // ================================================================
 // LIST OF PLANS (tab "Pläne")
@@ -86,11 +81,11 @@ fun PlansScreen(state: AppState, revision: Long) {
     val plans = everything.filter { !io.github.veritasx1.linotes.data.Model.archived(it) }
     val archivedPlans = everything.filter { io.github.veritasx1.linotes.data.Model.archived(it) }
     var archiveOpen by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf<String?>(null) }   // template key
+    var naming by rememberSaveable { mutableStateOf<String?>(null) }   // template key
     var choosing by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf<SyncObject?>(null) }
-    var renaming by remember { mutableStateOf<SyncObject?>(null) }
-    var moving by remember { mutableStateOf<SyncObject?>(null) }
+    var menu by rememberObject(sync)
+    var renaming by rememberObject(sync)
+    var moving by rememberObject(sync)
 
     LargeTitleScreen(title = tr("Pläne"), actions = { BarButton(Glyph.Plus, tr("Neuer Plan")) { choosing = true } }) {
         if (plans.isEmpty()) item { EmptyState(tr("Keine Pläne"), tr("Stundenplan, Schichtplan, Putzplan, Raumplan oder Projektplan – mit + anlegen."), glyph = Glyph.Table) }
@@ -127,7 +122,7 @@ fun PlansScreen(state: AppState, revision: Long) {
             SheetAction(tr("Teilen …")) { state.push(Route.Share(plan.id)) },
             SheetAction(tr("Als PDF teilen …")) { PlanPdf.share(state, context, plan) },
             archiveAction(state, plan),
-            SheetAction(tr("Plan löschen"), destructive = true) { sync.delete(plan.id) },
+            SheetAction(tr("Plan löschen …"), destructive = true) { state.askDelete(plan) },
         )) { menu = null }
     }
     moving?.let { plan -> MoveToFolderSheet(state, plan) { moving = null } }
@@ -153,15 +148,15 @@ fun PlanScreen(state: AppState, planId: String, revision: Long) {
     val plan = obj.data
     var menu by remember { mutableStateOf(false) }
     var columnsMenu by remember { mutableStateOf(false) }
-    var rotation by remember { mutableStateOf(false) }
+    var rotation by rememberSaveable { mutableStateOf(false) }
     // A task just added opens for editing right away.
     var openTask by remember { mutableStateOf<Int?>(null) }
     // Like Reminders: "Reihenfolge ändern" shows arrows on every task until "Fertig".
     var reordering by remember { mutableStateOf(false) }
-    fun save(data: JSONObject) = sync.put("plan", data, obj.share, planId)
+    fun save(data: JSONObject) = sync.putOver(planId, plan, data)       // maybe changed elsewhere meanwhile (card bb77f3d7)
 
     Column(Modifier.fillMaxSize().background(colors.background).imePadding()) {
-        NavBar("", tr("Pläne"), { state.pop() }, actions = {
+        NavBar("", backLabel(state, tr("Pläne")), { state.pop() }, actions = {
             BarButton(Glyph.Share, tr("Teilen")) { state.push(Route.Share(planId)) }
             if (Plans.isTimeline(plan)) BarButton(Glyph.Plus, tr("Aufgabe hinzufügen")) { save(addTask(plan, false)); openTask = Plans.tasks(plan).size }
             else BarButton(Glyph.Plus, tr("Zeile hinzufügen")) { save(Plans.insertRow(plan, Plans.rows(plan).size)) }
@@ -245,7 +240,10 @@ private fun Grid(plan: JSONObject, save: (JSONObject) -> Unit) {
     val cells = Plans.cells(plan)
     val today = Plans.todayColumn(plan)
     val free = Plans.columnType(plan) == "free"
-    var target by remember { mutableStateOf<GridTarget?>(null) }
+    var target by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.listSaver<GridTarget?, Int>(
+        { when (it) { is GridTarget.Cell -> listOf(it.row, it.column); is GridTarget.RowHead -> listOf(it.row, -1); is GridTarget.ColumnHead -> listOf(-1, it.column); null -> listOf(-1, -1) } },
+        { (row, column) -> if (row >= 0 && column >= 0) GridTarget.Cell(row, column) else if (row >= 0) GridTarget.RowHead(row) else if (column >= 0) GridTarget.ColumnHead(column) else null },
+    )) { mutableStateOf<GridTarget?>(null) }
     val line = colors.separator
     val cellWidth = 104.dp
     val headWidth = 116.dp
@@ -292,7 +290,8 @@ private fun Grid(plan: JSONObject, save: (JSONObject) -> Unit) {
             modifier = Modifier.padding(horizontal = 16.dp))
     }
 
-    when (val t = target) {
+    // The row or column may be gone meanwhile.
+    when (val t = target?.takeIf { when (it) { is GridTarget.Cell -> it.row < rows.size && it.column < labels.size; is GridTarget.RowHead -> it.row < rows.size; is GridTarget.ColumnHead -> it.column < labels.size } }) {
         is GridTarget.Cell -> CellDialog(cells[t.row][t.column]?.optString("x").orEmpty(), cells[t.row][t.column]?.optString("k").orEmpty(),
             Plans.rotationName(plan, t.row, t.column), "${rows[t.row].ifEmpty { "Zeile" }} · ${labels[t.column].ifEmpty { "Spalte" }}",
             onDismiss = { target = null }) { text, color -> save(Plans.setCell(plan, t.row, t.column, text, color)); target = null }
@@ -313,14 +312,19 @@ private fun Grid(plan: JSONObject, save: (JSONObject) -> Unit) {
 private fun HeadSheet(kind: String, label: String, editable: Boolean, canRemove: Boolean, free: Boolean, onDismiss: () -> Unit,
                       rename: (String) -> Unit, before: () -> Unit, after: () -> Unit, remove: () -> Unit,
                       up: (() -> Unit)? = null, down: (() -> Unit)? = null) {
-    var renaming by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
     if (renaming) {
         AlertDialog(tr("{kind} umbenennen", "kind" to kind), confirm = tr("Sichern"), fields = listOf(AlertField(kind, label)), onDismiss = onDismiss) { values ->
             rename(values[0].trim()); onDismiss()
         }
         return
     }
-    val rowKind = kind == "Zeile"
+    val rowKind = kind == tr("Zeile")
+    var removing by rememberSaveable { mutableStateOf(false) }
+    if (removing) {
+        RemoveQuestion(label.ifEmpty { kind }, if (rowKind) tr("Die Zeile wird mit allen Einträgen gelöscht.") else tr("Die Spalte wird mit allen Einträgen gelöscht."), onDismiss = onDismiss) { remove(); onDismiss() }
+        return
+    }
     ActionSheet(label.ifEmpty { kind }, buildList {
         if (editable) add(SheetAction(tr("Umbenennen …")) { renaming = true })
         if (free) {
@@ -329,18 +333,18 @@ private fun HeadSheet(kind: String, label: String, editable: Boolean, canRemove:
         } else add(SheetAction(tr("Spalte anhängen")) { after(); onDismiss() })
         up?.let { add(SheetAction(tr("Zeile nach oben")) { it(); onDismiss() }) }
         down?.let { add(SheetAction(tr("Zeile nach unten")) { it(); onDismiss() }) }
-        if (canRemove) add(SheetAction(if (rowKind) tr("Zeile löschen") else if (free) tr("Spalte löschen") else tr("Letzte Spalte entfernen"), destructive = true) { remove(); onDismiss() })
-    }) { if (!renaming) onDismiss() }
+        if (canRemove) add(SheetAction(if (rowKind) tr("Zeile löschen …") else if (free) tr("Spalte löschen …") else tr("Letzte Spalte löschen …"), destructive = true) { removing = true })
+    }) { if (!renaming && !removing) onDismiss() }
 }
 
 @Composable
 private fun CellDialog(text: String, color: String, rotated: String?, title: String, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
     val colors = palette
-    var value by remember { mutableStateOf(text) }
-    var chosen by remember { mutableStateOf(color) }
+    var value by rememberSaveable { mutableStateOf(text) }
+    var chosen by rememberSaveable { mutableStateOf(color) }
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.width(300.dp).clip(RoundedCornerShape(14.dp)).background(if (colors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F2))) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text(title, style = Type.headline, color = colors.label)
                 if (rotated != null) Text(tr("Rotation: {rotated} – ein Eintrag hier gilt nur für diese Zelle.", "rotated" to rotated), style = Type.footnote, color = colors.secondary)
                 Spacer(Modifier.height(10.dp))
@@ -361,15 +365,7 @@ private fun CellDialog(text: String, color: String, rotated: String?, title: Str
                 }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Row(Modifier.fillMaxWidth().height(46.dp)) {
-                Box(Modifier.weight(1f).fillMaxSize().clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-                    Text(tr("Abbrechen"), style = Type.body, color = colors.accentText)
-                }
-                Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
-                Box(Modifier.weight(1f).fillMaxSize().clickable { onSave(value.trim(), chosen) }, contentAlignment = Alignment.Center) {
-                    Text(tr("Sichern"), style = Type.headline, color = colors.accentText)
-                }
-            }
+            DialogButtons(listOf(DialogButton(tr("Abbrechen"), onClick = onDismiss), DialogButton(tr("Sichern"), bold = true) { onSave(value.trim(), chosen) }))
         }
     }
 }
@@ -385,7 +381,7 @@ private fun Timeline(plan: JSONObject, open: Int?, userId: Int, reordering: Bool
     val days = ChronoUnit.DAYS.between(first, last).toInt() + 1
     val dayWidth = 14.dp
     val rowHeight = 34.dp
-    var editing by remember { mutableStateOf<Int?>(null) }
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
     androidx.compose.runtime.LaunchedEffect(open, tasks.size) { if (open != null && open < tasks.size) { editing = open; onOpened() } }
     val density = LocalDensity.current
     val labelColor = colors.secondary
@@ -447,7 +443,7 @@ private fun Timeline(plan: JSONObject, open: Int?, userId: Int, reordering: Bool
                 Box(Modifier.size(12.dp).clip(if (task.optBoolean("m")) RoundedCornerShape(2.dp) else CircleShape).background(planColor(task.optString("k").ifEmpty { "blue" })))
                 Spacer(Modifier.width(10.dp))
                 Text(task.optString("x").ifEmpty { tr("Aufgabe") }, style = Type.body, color = colors.label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(span?.let { if (task.optBoolean("m")) "◆ " + german(it.first) else "${german(it.first)} – ${german(it.second)}" }.orEmpty(),
+                Text(span?.let { if (task.optBoolean("m")) "◆ " + Dates.full(it.first) else "${Dates.full(it.first)} – ${Dates.full(it.second)}" }.orEmpty(),
                     style = Type.subheadline, color = colors.secondary)
                 if (reordering) {
                     Spacer(Modifier.width(6.dp))
@@ -462,8 +458,8 @@ private fun Timeline(plan: JSONObject, open: Int?, userId: Int, reordering: Bool
             }
             val moved = Plans.moved(task)
             if (moved.isNotEmpty()) {
-                val trail = (moved.map { it.optString("was") } + task.optString("from")).mapNotNull { Plans.day(it)?.let(::german) }.joinToString(" → ")
-                Text("verschoben: $trail", style = Type.caption, color = colors.secondary,
+                val trail = (moved.map { it.optString("was") } + task.optString("from")).mapNotNull { Plans.day(it)?.let(Dates::full) }.joinToString(" → ")
+                Text(tr("verschoben: {trail}", "trail" to trail), style = Type.caption, color = colors.secondary,
                     modifier = Modifier.padding(start = 38.dp, end = 16.dp, bottom = 8.dp))
             }
             HorizontalDivider(Modifier.padding(start = 38.dp), 0.5.dp, colors.separator)
@@ -477,7 +473,7 @@ private fun Timeline(plan: JSONObject, open: Int?, userId: Int, reordering: Bool
             }
         }
     }
-    editing?.let { index ->
+    editing?.takeIf { it < tasks.size }?.let { index ->
         TaskDialog(tasks[index], onDismiss = { editing = null }, onDelete = {
             save(JSONObject(plan.toString()).put("tasks", JSONArray(tasks.filterIndexed { i, _ -> i != index }))); editing = null
         }) { changed ->
@@ -496,12 +492,20 @@ private fun Timeline(plan: JSONObject, open: Int?, userId: Int, reordering: Bool
 private fun TaskDialog(task: JSONObject, onDismiss: () -> Unit, onDelete: () -> Unit, onSave: (JSONObject) -> Unit) {
     val colors = palette
     val milestone = task.optBoolean("m")
-    var name by remember { mutableStateOf(task.optString("x")) }
-    var from by remember { mutableStateOf(Plans.day(task.optString("from"))?.let(::german).orEmpty()) }
-    var to by remember { mutableStateOf(Plans.day(task.optString("to"))?.let(::german).orEmpty()) }
-    var color by remember { mutableStateOf(task.optString("k").ifEmpty { "blue" }) }
-    val fromDate = parseGerman(from)
-    val toDate = if (milestone) fromDate else parseGerman(to)
+    var removing by rememberSaveable { mutableStateOf(false) }
+    if (removing) {
+        RemoveQuestion(task.optString("x").ifEmpty { if (milestone) tr("Meilenstein") else tr("Aufgabe") },
+            if (milestone) tr("Der Meilenstein wird aus dem Plan gelöscht.") else tr("Die Aufgabe wird aus dem Plan gelöscht."), onDismiss = { removing = false }) { onDelete() }
+        return
+    }
+    var name by rememberSaveable { mutableStateOf(task.optString("x")) }
+    // Read back in the order it was written in, even if the region changes while this is open.
+    val style by rememberSaveable { mutableStateOf(Dates.style()) }
+    var from by rememberSaveable { mutableStateOf(Plans.day(task.optString("from"))?.let { Dates.full(it, style) }.orEmpty()) }
+    var to by rememberSaveable { mutableStateOf(Plans.day(task.optString("to"))?.let { Dates.full(it, style) }.orEmpty()) }
+    var color by rememberSaveable { mutableStateOf(task.optString("k").ifEmpty { "blue" }) }
+    val fromDate = Dates.parse(from, style)
+    val toDate = if (milestone) fromDate else Dates.parse(to, style)
     val valid = fromDate != null && toDate != null && !toDate.isBefore(fromDate)
 
     @Composable
@@ -515,11 +519,11 @@ private fun TaskDialog(task: JSONObject, onDismiss: () -> Unit, onDelete: () -> 
     }
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.width(300.dp).clip(RoundedCornerShape(14.dp)).background(if (colors.dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F2))) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (milestone) tr("Meilenstein") else tr("Aufgabe"), style = Type.headline, color = colors.label)
                 field(name, if (milestone) tr("Meilenstein") else tr("Aufgabe"), { name = it })
-                field(from, if (milestone) tr("Datum (TT.MM.JJJJ)") else tr("Von (TT.MM.JJJJ)"), { from = it }, fromDate == null)
-                if (!milestone) field(to, tr("Bis (TT.MM.JJJJ)"), { to = it }, toDate == null || (fromDate != null && toDate.isBefore(fromDate)))
+                field(from, Dates.hint(if (milestone) tr("Datum (TT.MM.JJJJ)") else tr("Von (TT.MM.JJJJ)"), style), { from = it }, fromDate == null)
+                if (!milestone) field(to, Dates.hint(tr("Bis (TT.MM.JJJJ)"), style), { to = it }, toDate == null || (fromDate != null && toDate.isBefore(fromDate)))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Plans.COLORS.keys.forEach { key ->
                         Box(Modifier.size(28.dp).clip(CircleShape).background(planColor(key))
@@ -527,21 +531,12 @@ private fun TaskDialog(task: JSONObject, onDismiss: () -> Unit, onDelete: () -> 
                             .clickable { color = key })
                     }
                 }
-                Text(tr("Löschen"), style = Type.body, color = colors.red, modifier = Modifier.clickable(onClick = onDelete).padding(vertical = 6.dp))
+                Text(tr("Löschen"), style = Type.body, color = colors.red, modifier = Modifier.clickable { removing = true }.padding(vertical = 6.dp))
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
-            Row(Modifier.fillMaxWidth().height(46.dp)) {
-                Box(Modifier.weight(1f).fillMaxSize().clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
-                    Text(tr("Abbrechen"), style = Type.body, color = colors.accentText)
-                }
-                Box(Modifier.width(0.5.dp).fillMaxSize().background(colors.separator))
-                Box(Modifier.weight(1f).fillMaxSize().clickable(enabled = valid) {
-                    val changed = JSONObject(task.toString()).put("x", name.trim()).put("from", fromDate.toString()).put("to", toDate.toString()).put("k", color)
-                    onSave(changed)
-                }, contentAlignment = Alignment.Center) {
-                    Text(tr("Sichern"), style = Type.headline, color = if (valid) colors.accentText else colors.tertiary)
-                }
-            }
+            DialogButtons(listOf(DialogButton(tr("Abbrechen"), onClick = onDismiss), DialogButton(tr("Sichern"), if (valid) colors.accentText else colors.tertiary, bold = true, enabled = valid) {
+                onSave(JSONObject(task.toString()).put("x", name.trim()).put("from", fromDate.toString()).put("to", toDate.toString()).put("k", color))
+            }))
         }
     }
 }
@@ -553,7 +548,7 @@ private fun TaskDialog(task: JSONObject, onDismiss: () -> Unit, onDelete: () -> 
 object PlanPdf {
     fun write(plan: JSONObject, file: File, userName: ((Int) -> String)? = null) {
         val name = plan.optString("name").ifEmpty { tr("Plan") }
-        val pdf = Report.Pdf(true, tr("{name} · Stand {german}", "name" to name, "german" to (german(LocalDate.now()))))
+        val pdf = Report.Pdf(true, tr("{name} · Stand {german}", "name" to name, "german" to (Dates.full(LocalDate.now()))))
         pdf.text(name, 18f, true, space = 10f)
         val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE; strokeWidth = 0.8f; color = AColor.rgb(217, 217, 222) }
@@ -602,13 +597,12 @@ object PlanPdf {
             if (moves.isNotEmpty()) {
                 pdf.y += 14f
                 pdf.text(tr("Terminverschiebungen"), 12f, true, space = 6f)
-                val stamp = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.GERMANY)
-                fun date(text: String) = Plans.day(text)?.let(::german) ?: "–"
-                pdf.table(listOf(tr("Meilenstein"), tr("Bisher"), tr("Neu"), tr("Verschiebung"), tr("Geändert am"), tr("Von")), listOf(3f, 1.4f, 1.4f, 1.2f, 1.6f, 1.8f),
+                fun date(text: String) = Plans.day(text)?.let(Dates::full) ?: "–"
+                pdf.table(listOf(tr("Meilenstein"), tr("Bisher"), tr("Neu"), tr("Verschiebung"), tr("Geändert am"), tr("Geändert von")), listOf(3f, 1.4f, 1.4f, 1.2f, 1.6f, 1.8f),
                     moves.map { m ->
                         val days = Plans.day(m.was)?.let { was -> Plans.day(m.now)?.let { ChronoUnit.DAYS.between(was, it) } }
                         listOf(m.name, date(m.was), date(m.now), days?.let { "%+d Tage".format(it) } ?: "–",
-                            m.at?.let { stamp.format(java.util.Date((it * 1000).toLong())) } ?: "–", m.by?.let { userName?.invoke(it) } ?: "–")
+                            m.at?.let { Dates.stamp(it) } ?: "–", m.by?.let { userName?.invoke(it) } ?: "–")
                     }, size = 9f)
             }
         } else {

@@ -1,6 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.i18n.trn
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -9,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.github.veritasx1.linotes.data.Keep
+import io.github.veritasx1.linotes.data.NotDone
 import io.github.veritasx1.linotes.data.Pairing
 import io.github.veritasx1.linotes.data.Vault
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +20,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(state: AppState, revision: Long) {
     val colors = palette
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
     val sync = state.sync
     val scope = rememberCoroutineScope()
     var keyfile by remember { mutableStateOf(false) }
@@ -30,14 +34,14 @@ fun SettingsScreen(state: AppState, revision: Long) {
     var linkPreviews by remember { mutableStateOf(sync.linkPreviews) }
     var pro by remember { mutableStateOf(sync.proFeatures) }
     var changeVault by remember { mutableStateOf(false) }
+    var changeFailed by remember { mutableStateOf<String?>(null) }
     var enableBiometric by remember { mutableStateOf(false) }
     var signOut by remember { mutableStateOf(false) }
     var biometricOn by remember { mutableStateOf(state.biometricEnabled) }
     val online by sync.online.collectAsStateCompat()
 
     LargeTitleScreen(title = tr("Einstellungen"), backLabel = tr("Ordner"), onBack = { state.pop() }) {
-        if (sync.isLocal) section("account", header = tr("Account"), compact = true, footer = tr("Deine Notizen liegen verschlüsselt nur auf diesem Gerät. ") +
-            tr("Mit einem Server werden sie gesichert, auf deinen anderen Geräten abgeglichen und lassen sich teilen.")) {
+        if (sync.isLocal) section("account", header = tr("Account"), compact = true, footer = tr("Deine Notizen liegen verschlüsselt nur auf diesem Gerät. Mit einem Server werden sie gesichert, auf deinen anderen Geräten abgeglichen und lassen sich teilen.")) {
             GroupRow(tr("Nur auf diesem Gerät"), Glyph.CloudOff, tint = colors.secondary, chevron = false)
             GroupRow(tr("Mit Server verbinden …"), Glyph.Cloud, divider = false) { state.push(Route.Connect) }
         } else section("account", header = tr("Account"), compact = true) {
@@ -54,8 +58,7 @@ fun SettingsScreen(state: AppState, revision: Long) {
                 state.push(Route.People)
             }
         }
-        section("text", header = tr("Darstellung"), compact = true, footer = tr("Gilt für den Text in Notizen auf diesem Handy, zusätzlich zur Schriftgröße in den Android-Einstellungen. ") +
-            tr("Blocksatz gilt für normal ausgerichtete Absätze, Silbentrennung nach der Sprache des Handys.")) {
+        section("text", header = tr("Darstellung"), compact = true, footer = tr("Gilt für den Text in Notizen auf diesem Handy, zusätzlich zur Schriftgröße in den Android-Einstellungen. Blocksatz gilt für normal ausgerichtete Absätze, Silbentrennung nach der Sprache des Handys.")) {
             GroupRow(tr("Sprache"), Glyph.Format, detail = io.github.veritasx1.linotes.i18n.I18n.chosen?.let { io.github.veritasx1.linotes.i18n.I18n.LANGUAGES[it] }
                 ?: tr("Wie das System")) { languageChoice = true }
             GroupRow(tr("Textgröße"), Glyph.Format, detail = io.github.veritasx1.linotes.data.TEXT_SIZES[textSize].second) { textChoice = true }
@@ -65,26 +68,20 @@ fun SettingsScreen(state: AppState, revision: Long) {
             GroupRow(tr("Silbentrennung"), Glyph.Format, chevron = false, divider = false,
                 trailing = { IosSwitch(hyphenate, tr("Silbentrennung")) { toggleHyphenate() } }) { toggleHyphenate() }
         }
-        section("pro", header = tr("Profi-Funktionen"), compact = true, footer = tr("Zusätzliche Werkzeuge für Fortgeschrittene, z. B. Code mit Syntaxfarben, ") +
-            tr("Fußnoten und Literaturverzeichnis sowie Formeln (LaTeX). Ab Werk aus, damit LiNotes einfach bleibt. Gilt für deinen Account auf allen Geräten; ") +
-            tr("Notizen, die solche Elemente schon enthalten, werden immer richtig angezeigt.")) {
+        section("pro", header = tr("Profi-Funktionen"), compact = true, footer = tr("Zusätzliche Werkzeuge für Fortgeschrittene, z. B. Code mit Syntaxfarben, Fußnoten und Literaturverzeichnis, Formeln (LaTeX) sowie die Gliederung einer Notiz zum Springen. Ab Werk aus, damit LiNotes einfach bleibt. Gilt für deinen Account auf allen Geräten; Notizen, die solche Elemente schon enthalten, werden immer richtig angezeigt.")) {
             fun togglePro() { pro = !pro; sync.proFeatures = pro }
             GroupRow(tr("Profi-Funktionen"), Glyph.Gear, chevron = false, divider = false,
                 trailing = { IosSwitch(pro, tr("Profi-Funktionen")) { togglePro() } }) { togglePro() }
         }
-        section("links", header = tr("Link-Vorschau"), compact = true, footer = tr("Steht eine Webadresse allein in einer Zeile, wird sie zur Vorschau mit Titel und Bild. ") +
-            tr("Dafür ruft dieses Handy die Seite ab – der Betreiber sieht dabei die Adresse deines Anschlusses. Die Vorschau liegt verschlüsselt in der Notiz; ") +
-            tr("andere Geräte rufen nichts ab. Gesperrte Notizen bekommen keine Vorschau.")) {
+        section("links", header = tr("Link-Vorschau"), compact = true, footer = tr("Steht eine Webadresse allein in einer Zeile, wird sie zur Vorschau mit Titel und Bild. Dafür ruft dieses Handy die Seite ab – der Betreiber sieht dabei die Adresse deines Anschlusses. Die Vorschau liegt verschlüsselt in der Notiz; andere Geräte rufen nichts ab. Gesperrte Notizen bekommen keine Vorschau.")) {
             fun toggleLinks() { linkPreviews = !linkPreviews; sync.linkPreviews = linkPreviews }
             GroupRow(tr("Link-Vorschau"), Glyph.Globe, chevron = false, divider = false,
                 trailing = { IosSwitch(linkPreviews, tr("Link-Vorschau")) { toggleLinks() } }) { toggleLinks() }
         }
-        if (!sync.isLocal) section("keep", header = tr("Auf diesem Handy"), compact = true, footer = tr("So lange bleibt der Inhalt einer Notiz nach der letzten Benutzung auf dem Handy. ") +
-            tr("Danach liegt er nur noch verschlüsselt auf dem Server und wird beim Öffnen geladen. Angeheftete Notizen, Listen und Boards bleiben immer hier.")) {
+        if (!sync.isLocal) section("keep", header = tr("Auf diesem Handy"), compact = true, footer = tr("So lange bleibt der Inhalt einer Notiz nach der letzten Benutzung auf dem Handy. Danach liegt er nur noch verschlüsselt auf dem Server und wird beim Öffnen geladen. Angeheftete Notizen, Listen und Boards bleiben immer hier.")) {
             GroupRow(tr("Notizen behalten"), Glyph.Notes, detail = Keep.label(sync.keepDefault()), divider = false) { keepChoice = true }
         }
-        section("security", header = tr("Gesperrte Notizen"), compact = true, footer = tr("Gesperrte Notizen sind zusätzlich mit deinem Notizen-Passwort verschlüsselt. ") +
-            tr("Der Server kennt weder das Passwort noch den Inhalt.")) {
+        section("security", header = tr("Gesperrte Notizen"), compact = true, footer = tr("Gesperrte Notizen sind zusätzlich mit deinem Notizen-Passwort verschlüsselt. Der Server kennt weder das Passwort noch den Inhalt.")) {
             fun toggleBiometric() {
                 when {
                     !state.hasVault() -> state.toastLater(tr("Sperre zuerst eine Notiz, um ein Notizen-Passwort festzulegen."))
@@ -104,8 +101,9 @@ fun SettingsScreen(state: AppState, revision: Long) {
                 state.toastLater(tr("Gesperrte Notizen sind wieder gesperrt."))
             }
         }
-        section("about", header = tr("Über LiNotes"), compact = true, footer = tr("LiNotes 2.0.2 · Ende-zu-Ende verschlüsselt – auf diesem Gerät oder deinem eigenen Server. Keine Werbung, keine Tracker, keine Cloud eines Konzerns.")) {
+        section("about", header = tr("Über LiNotes"), compact = true, footer = tr("LiNotes {version} · Ende-zu-Ende verschlüsselt – auf diesem Gerät oder deinem eigenen Server. Keine Werbung, keine Tracker, keine Cloud eines Konzerns.", "version" to version)) {
             GroupRow(tr("Hilfe"), Glyph.Notes) { state.push(Route.Help) }
+            GroupRow(tr("Lizenzen"), Glyph.Notes) { state.push(Route.Licenses) }
             GroupRow(if (sync.isLocal) tr("Alle Daten löschen") else tr("Abmelden"), divider = false, chevron = false, titleColor = colors.red) { signOut = true }
         }
     }
@@ -136,34 +134,48 @@ fun SettingsScreen(state: AppState, revision: Long) {
             state.enableBiometric { ok -> biometricOn = ok; if (!ok) state.toastLater(tr("Nicht eingeschaltet.")) }
         }
     }
+    changeFailed?.let { text -> AlertDialog(tr("Notizen-Passwort ändern"), text, tr("OK"), cancel = false, onDismiss = { changeFailed = null }) { changeFailed = null } }
     if (changeVault) {
+        // f70ba693: the new one twice, and the window stays with what was typed until it worked
+        var problem by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
         AlertDialog(tr("Notizen-Passwort ändern"), tr("Alle gesperrten Notizen werden neu verschlüsselt."), tr("Ändern"),
-            fields = listOf(AlertField(tr("Aktuelles Passwort"), password = true), AlertField(tr("Neues Passwort"), password = true), AlertField(tr("Merkhilfe"))),
-            onDismiss = { changeVault = false }) { values ->
-            changeVault = false
+            fields = listOf(AlertField(tr("Aktuelles Passwort"), password = true), AlertField(tr("Neues Passwort"), password = true),
+                AlertField(tr("Neues Passwort bestätigen"), password = true), AlertField(tr("Merkhilfe"))),
+            problem = problem, onDismiss = { if (!busy) changeVault = false }) { values ->
+            if (busy) return@AlertDialog
+            problem = newPasswordProblem(values[1], values[2])
+            if (problem != null) return@AlertDialog
+            busy = true
             scope.launch {
                 try {
-                    val count = withContext(Dispatchers.Default) { state.changeVaultPassword(values[0], values[1], values[2]) }
+                    val count = withContext(Dispatchers.Default) { state.changeVaultPassword(values[0], values[1], values[3]) }
                     biometricOn = state.biometricEnabled
-                    state.showToast(tr("Geändert, {count} Notizen neu verschlüsselt.", "count" to count))
+                    changeVault = false
+                    state.showToast(trn("Geändert, {n} Notiz neu verschlüsselt.", "Geändert, {n} Notizen neu verschlüsselt.", count))
                 } catch (error: Vault.WrongPassword) {
-                    state.showToast(tr("Falsches Passwort."))
-                }
+                    problem = tr("Das aktuelle Passwort ist falsch.")
+                } catch (error: NotDone) {
+                    changeVault = false
+                    changeFailed = error.message
+                } finally { busy = false }
             }
         }
     }
     if (signOut) {
-        AlertDialog(if (sync.isLocal) tr("Alle Daten löschen?") else tr("Abmelden?"),
+        val open = remember { sync.unsent() }
+        val stranger = sync.stranger.value && !sync.isLocal
+        AlertDialog(if (sync.isLocal) tr("Alle Daten löschen?") else if (stranger) tr("Abmelden und Notizen löschen?") else if (open > 0) tr("Noch nicht alles ist übertragen") else tr("Abmelden?"),
             if (sync.isLocal) tr("Alle Notizen, Listen und Aufgaben auf diesem Gerät werden endgültig gelöscht.")
-            else tr("Auf diesem Gerät wird alles gelöscht. Nicht übertragene Änderungen gehen verloren. ") +
-                tr("Hast du deine Schlüsseldatei gesichert oder ein anderes angemeldetes Gerät?"),
-            if (sync.isLocal) tr("Löschen") else tr("Abmelden"), destructive = true,
+            else if (stranger) tr("Der Server kennt deinen Account nicht. Meldest du dich jetzt ab, sind die Notizen auf diesem Gerät weg. Vielleicht gibt es sie sonst nirgends mehr.")
+            else if (open > 0) trn("Eine Änderung gibt es nur auf diesem Gerät. Meldest du dich jetzt ab, ist sie verloren.",
+                "{n} Änderungen gibt es nur auf diesem Gerät. Meldest du dich jetzt ab, sind sie verloren.", open) + " " +
+                (if (sync.rejected().isNotEmpty()) tr("Sieh sie dir vorher an.") else tr("Warte lieber, bis du wieder Internet hast und alles übertragen ist."))
+            else tr("Deine Notizen bleiben auf dem Server, auf diesem Gerät werden sie gelöscht. Zum Anmelden brauchst du ein anderes angemeldetes Gerät oder deine Schlüsseldatei."),
+            if (sync.isLocal) tr("Löschen") else if (stranger) tr("Abmelden und löschen") else if (open > 0) tr("Trotzdem abmelden") else tr("Abmelden"), destructive = true,
             onDismiss = { signOut = false }) {
             signOut = false
-            sync.signOut()
-            state.lockAll()
             state.disableBiometric()
-            state.signedIn = false
+            state.signOut()
         }
     }
 }

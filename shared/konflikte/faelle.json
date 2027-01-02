@@ -1,0 +1,1421 @@
+{
+ "hinweis": "Gemeinsame Prüffälle für das Zusammenführen (Karte bb77f3d7): linux/linotes/merge.py und Merge.kt müssen dasselbe liefern. „ausgang“ null = unbekannt, „kopie“ = meine Fassung bleibt zusätzlich als zweites Objekt. Die Markierung heißt hier immer „(Konflikt)“, die Reihenfolge der Felder zählt nicht.",
+ "faelle": [
+  {
+   "name": "Karte: verschiedene Felder",
+   "art": "card",
+   "ausgang": {
+    "title": "K",
+    "notes": "",
+    "color": null
+   },
+   "meins": {
+    "title": "K",
+    "notes": "",
+    "color": "red"
+   },
+   "deins": {
+    "title": "K2",
+    "notes": "",
+    "color": null
+   },
+   "ergebnis": {
+    "title": "K2",
+    "notes": "",
+    "color": "red"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: beide hängen einen Kommentar an",
+   "art": "card",
+   "ausgang": {
+    "notes": "Anfang"
+   },
+   "meins": {
+    "notes": "Anfang\n\n[Erika] ja"
+   },
+   "deins": {
+    "notes": "Anfang\n\n[Bernd] nein"
+   },
+   "ergebnis": {
+    "notes": "Anfang\n\n[Bernd] nein\n\n[Erika] ja"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: verschiedene Zeilen im Text",
+   "art": "card",
+   "ausgang": {
+    "notes": "a\nb\nc"
+   },
+   "meins": {
+    "notes": "A\nb\nc"
+   },
+   "deins": {
+    "notes": "a\nb\nc\nd"
+   },
+   "ergebnis": {
+    "notes": "A\nb\nc\nd"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: dieselbe Zeile geändert, beide Texte bleiben",
+   "art": "card",
+   "ausgang": {
+    "notes": "alt"
+   },
+   "meins": {
+    "notes": "von mir"
+   },
+   "deins": {
+    "notes": "von dir\nmehr"
+   },
+   "ergebnis": {
+    "notes": "von dir\nmehr\n\n(Konflikt)\nvon mir"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: Text gelöscht und weitergeschrieben",
+   "art": "card",
+   "ausgang": {
+    "notes": "alt"
+   },
+   "meins": {
+    "notes": ""
+   },
+   "deins": {
+    "notes": "alt und neu"
+   },
+   "ergebnis": {
+    "notes": "alt und neu"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: beide füllen ein leeres Feld",
+   "art": "card",
+   "ausgang": {
+    "notes": ""
+   },
+   "meins": {
+    "notes": "meins"
+   },
+   "deins": {
+    "notes": "deins"
+   },
+   "ergebnis": {
+    "notes": "deins\n\n(Konflikt)\nmeins"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: Titel auf beiden Seiten",
+   "art": "card",
+   "ausgang": {
+    "title": "Alt"
+   },
+   "meins": {
+    "title": "Rot"
+   },
+   "deins": {
+    "title": "Blau"
+   },
+   "ergebnis": {
+    "title": "Blau / Rot"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: Einzelwert auf beiden Seiten, meiner gilt",
+   "art": "card",
+   "ausgang": {
+    "priority": 1
+   },
+   "meins": {
+    "priority": 2
+   },
+   "deins": {
+    "priority": 3
+   },
+   "ergebnis": {
+    "priority": 2
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: Feld hier entfernt, dort unverändert",
+   "art": "card",
+   "ausgang": {
+    "due": "2026-01-01",
+    "title": "K"
+   },
+   "meins": {
+    "title": "K"
+   },
+   "deins": {
+    "due": "2026-01-01",
+    "title": "K2"
+   },
+   "ergebnis": {
+    "title": "K2"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: Dateien von beiden, eine hier entfernt",
+   "art": "card",
+   "ausgang": {
+    "files": [
+     {
+      "f": "1:a",
+      "n": "a"
+     },
+     {
+      "f": "2:b",
+      "n": "b"
+     }
+    ]
+   },
+   "meins": {
+    "files": [
+     {
+      "f": "2:b",
+      "n": "b"
+     },
+     {
+      "f": "3:c",
+      "n": "c"
+     }
+    ]
+   },
+   "deins": {
+    "files": [
+     {
+      "f": "1:a",
+      "n": "a"
+     },
+     {
+      "f": "2:b",
+      "n": "b"
+     },
+     {
+      "f": "4:d",
+      "n": "d"
+     }
+    ]
+   },
+   "ergebnis": {
+    "files": [
+     {
+      "f": "2:b",
+      "n": "b"
+     },
+     {
+      "f": "4:d",
+      "n": "d"
+     },
+     {
+      "f": "3:c",
+      "n": "c"
+     }
+    ]
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: beide verschieben, Verlauf wird vereinigt",
+   "art": "card",
+   "ausgang": {
+    "column": "c1",
+    "done_at": null,
+    "history": [
+     {
+      "c": "c1",
+      "n": "Offen",
+      "at": 1,
+      "by": 1
+     }
+    ]
+   },
+   "meins": {
+    "column": "c2",
+    "done_at": null,
+    "history": [
+     {
+      "c": "c1",
+      "n": "Offen",
+      "at": 1,
+      "by": 1
+     },
+     {
+      "c": "c2",
+      "n": "In Arbeit",
+      "at": 5,
+      "by": 1
+     }
+    ]
+   },
+   "deins": {
+    "column": "c3",
+    "done_at": 4,
+    "history": [
+     {
+      "c": "c1",
+      "n": "Offen",
+      "at": 1,
+      "by": 1
+     },
+     {
+      "c": "c3",
+      "n": "Erledigt",
+      "at": 4,
+      "by": 2
+     }
+    ]
+   },
+   "ergebnis": {
+    "column": "c2",
+    "done_at": null,
+    "history": [
+     {
+      "c": "c1",
+      "n": "Offen",
+      "at": 1,
+      "by": 1
+     },
+     {
+      "c": "c3",
+      "n": "Erledigt",
+      "at": 4,
+      "by": 2
+     },
+     {
+      "c": "c2",
+      "n": "In Arbeit",
+      "at": 5,
+      "by": 1
+     }
+    ]
+   },
+   "kopie": false
+  },
+  {
+   "name": "Karte: Ausgangsstand unbekannt",
+   "art": "card",
+   "ausgang": null,
+   "meins": {
+    "title": "K",
+    "notes": "x"
+   },
+   "deins": {
+    "title": "K",
+    "notes": "y"
+   },
+   "ergebnis": {
+    "title": "K",
+    "notes": "y\n\n(Konflikt)\nx"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Listeneintrag: abgehakt und umbenannt",
+   "art": "item",
+   "ausgang": {
+    "text": "Milch",
+    "done": false,
+    "done_by": null
+   },
+   "meins": {
+    "text": "Milch",
+    "done": true,
+    "done_by": 1
+   },
+   "deins": {
+    "text": "Hafermilch",
+    "done": false,
+    "done_by": null
+   },
+   "ergebnis": {
+    "text": "Hafermilch",
+    "done": true,
+    "done_by": 1
+   },
+   "kopie": false
+  },
+  {
+   "name": "Board: Farben verschiedener Personen",
+   "art": "board",
+   "ausgang": {
+    "name": "B",
+    "colors": {
+     "Erika": "blue"
+    }
+   },
+   "meins": {
+    "name": "B",
+    "colors": {
+     "Erika": "blue",
+     "Bernd": "mint"
+    }
+   },
+   "deins": {
+    "name": "B",
+    "colors": {
+     "Erika": "pink"
+    }
+   },
+   "ergebnis": {
+    "name": "B",
+    "colors": {
+     "Erika": "pink",
+     "Bernd": "mint"
+    }
+   },
+   "kopie": false
+  },
+  {
+   "name": "Kontakte: beide haben jemanden geprüft",
+   "art": "contacts",
+   "ausgang": {
+    "verified": {}
+   },
+   "meins": {
+    "verified": {
+     "2": "ab"
+    }
+   },
+   "deins": {
+    "verified": {
+     "3": "cd"
+    }
+   },
+   "ergebnis": {
+    "verified": {
+     "3": "cd",
+     "2": "ab"
+    }
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: Anheften und Schreiben",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ],
+    "modified": 1
+   },
+   "meins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ],
+    "pinned": true,
+    "modified": 1
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ],
+    "modified": 9
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ],
+    "pinned": true,
+    "modified": 9
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: verschiedene Absätze",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     },
+     {
+      "t": "body",
+      "x": "c"
+     }
+    ],
+    "modified": 1
+   },
+   "meins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "A"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     },
+     {
+      "t": "body",
+      "x": "c"
+     }
+    ],
+    "modified": 3
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     },
+     {
+      "t": "body",
+      "x": "C"
+     },
+     {
+      "t": "body",
+      "x": "d"
+     }
+    ],
+    "modified": 2
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "body",
+      "x": "A"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     },
+     {
+      "t": "body",
+      "x": "C"
+     },
+     {
+      "t": "body",
+      "x": "d"
+     }
+    ],
+    "modified": 3
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: beide schreiben unten weiter",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ]
+   },
+   "meins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "m"
+     }
+    ]
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "t"
+     }
+    ]
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "t"
+     },
+     {
+      "t": "body",
+      "x": "m"
+     }
+    ]
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: derselbe Absatz, Kopie",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ]
+   },
+   "meins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "mein b"
+     }
+    ]
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "dein b"
+     }
+    ]
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "dein b"
+     }
+    ]
+   },
+   "kopie": true
+  },
+  {
+   "name": "Notiz: gleiche Änderung auf beiden Seiten",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ]
+   },
+   "meins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ],
+    "modified": 2
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ],
+    "modified": 3
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ],
+    "modified": 3
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: hier gesperrt, dort weitergeschrieben, Kopie",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ]
+   },
+   "meins": {
+    "enc": {
+     "n": "1",
+     "c": "2"
+    },
+    "title": "a"
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ]
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     },
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ]
+   },
+   "kopie": true
+  },
+  {
+   "name": "Notiz: hier gesperrt, dort angeheftet",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ]
+   },
+   "meins": {
+    "enc": {
+     "n": "1",
+     "c": "2"
+    },
+    "title": "a"
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ],
+    "pinned": true
+   },
+   "ergebnis": {
+    "pinned": true,
+    "enc": {
+     "n": "1",
+     "c": "2"
+    },
+    "title": "a"
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: Ausgangsstand unbekannt, Kopie",
+   "art": "note",
+   "ausgang": null,
+   "meins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "a"
+     }
+    ]
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ]
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "body",
+      "x": "b"
+     }
+    ]
+   },
+   "kopie": true
+  },
+  {
+   "name": "Plan: verschiedene Zellen",
+   "art": "plan",
+   "ausgang": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "1",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "meins": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "1",
+       "k": null
+      },
+      {
+       "x": "m",
+       "k": null
+      }
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "deins": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "t",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "ergebnis": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "t",
+       "k": null
+      },
+      {
+       "x": "m",
+       "k": null
+      }
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "kopie": false
+  },
+  {
+   "name": "Plan: dieselbe Zelle, Kopie",
+   "art": "plan",
+   "ausgang": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "1",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "meins": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "m",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "deins": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "t",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "ergebnis": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "t",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "kopie": true
+  },
+  {
+   "name": "Plan: Zeile eingefügt und Zelle geändert, Kopie",
+   "art": "plan",
+   "ausgang": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "meins": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "neu",
+     "r2"
+    ],
+    "cells": [
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "deins": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "t",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "ergebnis": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      {
+       "x": "t",
+       "k": null
+      },
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "kopie": true
+  },
+  {
+   "name": "Plan: umbenannt und Zelle geändert",
+   "art": "plan",
+   "ausgang": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "meins": {
+    "name": "P",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      null,
+      {
+       "x": "m",
+       "k": null
+      }
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "deins": {
+    "name": "Q",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "ergebnis": {
+    "name": "Q",
+    "mode": "grid",
+    "cols": {
+     "type": "free",
+     "labels": [
+      "a",
+      "b"
+     ]
+    },
+    "rows": [
+     "r1",
+     "r2"
+    ],
+    "cells": [
+     [
+      null,
+      {
+       "x": "m",
+       "k": null
+      }
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: alternative Titel auf beiden Seiten geändert, keine Kopie der Notiz",
+   "art": "note",
+   "ausgang": {
+    "body": [
+     {
+      "t": "title",
+      "x": "Text"
+     }
+    ],
+    "aliases": [
+     "Einkauf"
+    ]
+   },
+   "meins": {
+    "body": [
+     {
+      "t": "title",
+      "x": "Text"
+     }
+    ],
+    "aliases": [
+     "Vorräte"
+    ]
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "title",
+      "x": "Text"
+     }
+    ],
+    "aliases": [
+     "Einkauf",
+     "Liste"
+    ]
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "title",
+      "x": "Text"
+     }
+    ],
+    "aliases": [
+     "Liste",
+     "Vorräte"
+    ]
+   },
+   "kopie": false
+  },
+  {
+   "name": "Notiz: alternative Titel, Ausgang unbekannt",
+   "art": "note",
+   "ausgang": null,
+   "meins": {
+    "body": [
+     {
+      "t": "title",
+      "x": "Text"
+     }
+    ],
+    "aliases": [
+     "Einkauf",
+     "Vorräte"
+    ]
+   },
+   "deins": {
+    "body": [
+     {
+      "t": "title",
+      "x": "Text"
+     }
+    ],
+    "aliases": [
+     "Einkauf",
+     "Liste"
+    ]
+   },
+   "ergebnis": {
+    "body": [
+     {
+      "t": "title",
+      "x": "Text"
+     }
+    ],
+    "aliases": [
+     "Einkauf",
+     "Liste",
+     "Vorräte"
+    ]
+   },
+   "kopie": false
+  },
+  {
+   "name": "Einstellungen: Lesezeichen auf zwei Geräten zugleich geändert",
+   "art": "settings",
+   "ausgang": {
+    "pro": true,
+    "marks": [
+     {
+      "k": "note",
+      "n": "a"
+     },
+     {
+      "k": "note",
+      "n": "b"
+     }
+    ]
+   },
+   "meins": {
+    "pro": true,
+    "marks": [
+     {
+      "k": "note",
+      "n": "b"
+     },
+     {
+      "k": "note",
+      "n": "c"
+     }
+    ]
+   },
+   "deins": {
+    "pro": false,
+    "marks": [
+     {
+      "k": "note",
+      "n": "a"
+     },
+     {
+      "k": "note",
+      "n": "b"
+     },
+     {
+      "k": "search",
+      "q": "Zug",
+      "in": "all"
+     }
+    ]
+   },
+   "ergebnis": {
+    "pro": false,
+    "marks": [
+     {
+      "k": "note",
+      "n": "b"
+     },
+     {
+      "k": "search",
+      "q": "Zug",
+      "in": "all"
+     },
+     {
+      "k": "note",
+      "n": "c"
+     }
+    ]
+   },
+   "kopie": false
+  }
+ ]
+}

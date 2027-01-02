@@ -8,9 +8,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gio, GLib, GObject, Graphene, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
-from . import model
+from . import deleting, model
 from . import smoothscroll
 from .icons import icon_menu_button
 from .i18n import _
@@ -27,7 +27,7 @@ def share_label(sync, obj):
     if obj.get("owner") != sync.user_id:
         return _("von {person} geteilt", person=sync.user_name(obj.get('owner')))
     others = [sync.user_name(uid) for uid in sync.share_members(share) if uid != sync.user_id]
-    return _("geteilt mit ") + ", ".join(others) if others else "geteilt"
+    return _("geteilt mit ") + ", ".join(others) if others else _("geteilt")
 
 
 class CheckCircle(Gtk.Widget):
@@ -98,6 +98,10 @@ class ItemRow(Gtk.ListBoxRow):
 
         self.label = Gtk.EditableLabel(text=data.get("text", ""), hexpand=True)
         self.label.connect("notify::editing", self.on_editing)
+        self.confirmed = False
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_key)
+        self.label.add_controller(keys)
         box.append(self.label)
 
         if data.get("by") and data.get("by") != view.sync.user_id and view.shared:
@@ -115,13 +119,22 @@ class ItemRow(Gtk.ListBoxRow):
         box.append(remove)
         self.set_child(box)
 
+    def on_key(self, _keys, keyval, _code, _state):
+        self.confirmed = keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+        return False
+
     def on_editing(self, label, _param):
-        if not label.get_editing():
-            text = label.get_text().strip()
-            if text:
-                self.view.rename(self.item_id, text)
-            else:
-                self.view.remove(self.item_id)
+        """Left without Enter a changed entry is kept; emptied and only left, the old text stays (as on Android): a list has no trash."""
+        confirmed, self.confirmed = self.confirmed, False
+        if label.get_editing():
+            return
+        text = label.get_text().strip()
+        if text:
+            self.view.rename(self.item_id, text)
+        elif confirmed:
+            self.view.remove(self.item_id)
+        elif (item := self.view.sync.get(self.item_id)) is not None:
+            label.set_text(item["data"].get("text", ""))
 
 
 class ShoppingListView(Gtk.Box):
@@ -143,10 +156,10 @@ class ShoppingListView(Gtk.Box):
 
         header = Gtk.Box(spacing=8)
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        self.title = Gtk.Label(xalign=0)
+        self.title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.title.add_css_class("list-title")
         titles.append(self.title)
-        self.subtitle = Gtk.Label(xalign=0)
+        self.subtitle = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.subtitle.add_css_class("dim-label")
         titles.append(self.subtitle)
         header.append(titles)
@@ -167,7 +180,7 @@ class ShoppingListView(Gtk.Box):
         menu.append(_("Nach Warengruppen sortieren"), "list.grocery")
         menu.append(_("Erledigte einblenden"), "list.show-done")
         section = Gio.Menu()
-        section.append(_("Erledigte löschen"), "list.clear-done")
+        section.append(_("Erledigte löschen …"), "list.clear-done")
         menu.append_section(None, section)
         options = icon_menu_button("more", _("Optionen"))
         options.set_menu_model(menu)
@@ -187,7 +200,7 @@ class ShoppingListView(Gtk.Box):
         self.items_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         column.append(self.items_box)
 
-        self.clear_button = Gtk.Button(label=_("Erledigte löschen"), halign=Gtk.Align.START)
+        self.clear_button = Gtk.Button(label=_("Erledigte löschen …"), halign=Gtk.Align.START)
         self.clear_button.add_css_class("flat")
         self.clear_button.set_margin_top(12)
         self.clear_button.connect("clicked", lambda _button: self.clear_done())
@@ -212,6 +225,14 @@ class ShoppingListView(Gtk.Box):
         self.list_id = list_id
         self.refresh()
 
+    def affected(self, ids):
+        """Does a change of these objects show in this list? (Deleted objects no longer say where they belonged.)"""
+        for object_id in ids:
+            obj = self.sync.get(object_id)
+            if obj is None or object_id == self.list_id or obj["kind"] == "share" or obj["data"].get("list") == self.list_id:
+                return True
+        return False
+
     def refresh(self):
         shopping = self.list_object()
         if shopping is None:
@@ -220,6 +241,7 @@ class ShoppingListView(Gtk.Box):
         data = shopping["data"]
         self.shared = bool(shopping.get("share"))
         self.title.set_label(data.get("name", "Liste"))
+        self.title.set_tooltip_text(self.title.get_label())
         items = self.items()
         open_items = [item for item in items if not item["data"].get("done")]
         done_items = [item for item in items if item["data"].get("done")]
@@ -253,7 +275,7 @@ class ShoppingListView(Gtk.Box):
             self.add_section(_("Erledigt ({count})", count=len(done_items)), sorted(done_items, key=lambda i: -i.get("updated", 0)))
         self.clear_button.set_visible(bool(done_items))
         if not items:
-            hint = Gtk.Label(label=_("Die Liste ist leer. Tippe oben einen Eintrag ein."))
+            hint = Gtk.Label(label=_("Die Liste ist leer. Tippe oben einen Eintrag ein."), wrap=True, justify=Gtk.Justification.CENTER)
             hint.add_css_class("dim-label")
             hint.set_margin_top(24)
             self.items_box.append(hint)
@@ -298,13 +320,12 @@ class ShoppingListView(Gtk.Box):
             self.sync.update(item_id, text=text, category=None)
 
     def remove(self, item_id):
-        self.sync.delete(item_id)
+        deleting.delete_item(self.get_root(), self.sync, item_id)
 
     def clear_done(self):
-        for item in self.items():
-            if item["data"].get("done"):
-                self.sync.delete(item["id"], notify=False)
-        self.sync.emit({self.list_id})
+        shopping = self.list_object()
+        if shopping is not None:
+            deleting.ask_clear_done(self.get_root(), self.sync, shopping)
 
     def on_group_changed(self, action, value):
         action.set_state(value)

@@ -1,5 +1,6 @@
 """The LiNotes main window."""
 
+import datetime
 import mimetypes
 import re
 import shutil
@@ -16,18 +17,23 @@ gi.require_version("Graphene", "1.0")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
-from . import model, vault
+from . import deleting, model, vault
 from . import smoothscroll
-from .dialogs import ask_password, ask_text, confirm, error_text, run_async
-from . import activity, audio, linkpreview, security_ui, textsize, uiprefs, uploads
+from .api import ApiError, OfflineError
+from .deleting import short_name
+from .dialogs import ask_password, ask_text, confirm, error_text, invitation, loses_inside_text, loses_text, run_async
+from . import activity, audio, hints, linkpreview, marks, recording, security_ui, textsize, uiprefs, uploads
+from .toasts import hint
 from .icons import Icon, icon_button, icon_menu_button
 from .kanban import BoardView
 from .lists import ShoppingListView
 from .notes import NoteList, NotePane
 from .sidebar import Sidebar
 from . import sync as sync_module
-from .sync import device_name
-from .i18n import _
+from .merge import merge
+from .sync import LockedDamaged, device_name
+from . import dates
+from .i18n import _, ngettext
 
 
 DECORATION_LAYOUT = "close,minimize,maximize:"
@@ -76,6 +82,8 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.set_default_size(1180, 760)
         self.set_title(_("LiNotes"))
         self.vault_key = None
+        self.changing_vault = False
+        self.typed_copies = {}          # note → copy of what was typed after the password changed elsewhere
         self.vault_used = 0
         self.current_key = "all"
         self.current_note = None
@@ -85,8 +93,9 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.note_windows = set()
 
         self.toasts = Adw.ToastOverlay()
+        self.undo = None
         self.set_content(self.toasts)
-        self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hhomogeneous=False)
         # Running uploads float at the bottom, the window stays usable meanwhile.
         overlay = Gtk.Overlay(child=self.pages)
         self.uploads_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, halign=Gtk.Align.CENTER,
@@ -114,6 +123,25 @@ class LiNotesWindow(Adw.ApplicationWindow):
             self.enter_main()
         else:
             self.pages.set_visible_child_name("login")
+        if sync.load_problem:
+            GLib.idle_add(lambda: (self.tell_load_problem(), False)[1])
+
+    def tell_load_problem(self):
+        """Card a8302e6f: the local file was damaged – say what was done about it."""
+        problem, self.sync.load_problem = self.sync.load_problem, None
+        if problem == "previous":
+            body = _("LiNotes hat deshalb die vorige Fassung geöffnet. Prüfe bitte, ob deine letzten Änderungen da sind.")
+        elif problem == "lost":
+            body = _("Auch die vorige Fassung ließ sich nicht öffnen. Was auf deinem Server liegt, ist nach dem Anmelden wieder da.")
+        else:
+            return
+        dialog = Adw.AlertDialog(
+            heading=_("Die Notizen-Datei auf diesem Computer war beschädigt"),
+            body=body + "\n\n" + _("Die beschädigte Datei wurde nicht gelöscht. Sie liegt in {folder}.", folder=sync_module.DATA_DIR))
+        dialog.add_response("ok", _("OK"))
+        dialog.set_default_response("ok")
+        dialog.set_close_response("ok")
+        dialog.present(self)
 
     # ========================================================
     # LAYOUT
@@ -196,6 +224,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         for code, name in i18n.LANGUAGES.items():
             languages.append(name, f"win.language::{code}")
         sort_menu.append_submenu(_("Sprache"), languages)
+        self.sort_menu = sort_menu
         self.sort_button = icon_menu_button("more", _("Sortieren und Darstellung"), Gtk.PopoverMenu.new_from_model(sort_menu))
         header.pack_start(self.sort_button)
         self.delete_button = icon_button("trash", _("Löschen"))
@@ -208,27 +237,33 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.note_tools.append(compose)
         self.format_button = icon_menu_button("format", _("Format"), self.build_format_popover())
         self.note_tools.append(self.format_button)
-        checklist = icon_button("checklist", _("Checkliste (Strg+Shift+L)"))
-        checklist.connect("clicked", lambda _button: self.paragraph("check"))
-        self.note_tools.append(checklist)
-        table = icon_button("table", _("Tabelle einfügen"))
-        table.set_action_name("win.insert-table")
-        self.note_tools.append(table)
-        photo = icon_button("photo", _("Foto einfügen"))
-        photo.set_action_name("win.insert-photo")
-        self.note_tools.append(photo)
-        attach = Gtk.Button(icon_name="mail-attachment-symbolic", tooltip_text=_("Datei anhängen (PDF, Dokument …)"))
-        attach.set_action_name("win.attach-file")
-        self.note_tools.append(attach)
-        record = Gtk.Button(icon_name="audio-input-microphone-symbolic", tooltip_text=_("Audio aufnehmen"))
-        record.set_action_name("win.record-audio")
-        self.note_tools.append(record)
+        self.checklist_button = icon_button("checklist", _("Checkliste (Strg+Shift+L)"))
+        self.checklist_button.set_action_name("win.checklist")
+        self.note_tools.append(self.checklist_button)
+        self.table_button = icon_button("table", _("Tabelle einfügen"))
+        self.table_button.set_action_name("win.insert-table")
+        self.note_tools.append(self.table_button)
+        self.photo_button = icon_button("photo", _("Foto einfügen"))
+        self.photo_button.set_action_name("win.insert-photo")
+        self.note_tools.append(self.photo_button)
+        self.attach_button = Gtk.Button(icon_name="mail-attachment-symbolic", tooltip_text=_("Datei anhängen (PDF, Dokument …)"))
+        self.attach_button.set_action_name("win.attach-file")
+        self.note_tools.append(self.attach_button)
+        self.record_button = icon_button("waveform", _("Audio aufnehmen"))
+        self.record_button.set_action_name("win.record-audio")
+        self.note_tools.append(self.record_button)
         self.lock_button = icon_button("lock", _("Notiz sperren"))
         self.lock_button.set_action_name("win.lock-button")
         self.note_tools.append(self.lock_button)
         self.share_button = icon_button("share", _("Notiz teilen …"))
         self.share_button.set_action_name("win.share-note")
         self.note_tools.append(self.share_button)
+        # Like Apple's Notes on the Mac: what no longer fits moves into this menu, the rarest first (card fb296ff4).
+        self.overflow = 0
+        self.overflow_button = icon_menu_button("overflow", _("Mehr"))
+        self.overflow_button.set_visible(False)
+        self.overflow_button.set_create_popup_func(lambda button: button.set_menu_model(self.overflow_menu()))
+        self.note_tools.append(self.overflow_button)
         header.pack_end(self.note_tools)
         content.add_top_bar(header)
         # A friendly reminder after a few days of use – never at the first start.
@@ -237,8 +272,23 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.keyfile_banner.connect("button-clicked", lambda _b: (self.keyfile_banner.set_revealed(False),
                                                                   security_ui.KeyfileDialog(self).present(self)))
         content.add_top_bar(self.keyfile_banner)
+        # Changes the server refused stay here until the user decides (card 8c843b1c).
+        self.rejected_banner = Adw.Banner(button_label=_("Ansehen"))
+        self.rejected_banner.connect("button-clicked", lambda _b: self.show_rejected())
+        content.add_top_bar(self.rejected_banner)
+        # Card ee3831b2, the sentence from the phone. Above everything else: it is the only one that is urgent.
+        self.unsaved_banner = Adw.Banner(title=_("Der Speicher ist voll. Deine letzten Änderungen sind noch nicht gesichert. Gib Speicherplatz frei und lass LiNotes so lange offen."))
+        content.add_top_bar(self.unsaved_banner)
+        self.sync.unsaved_listeners.append(self.show_unsaved)
+        self.show_unsaved()
+        self.stranger_banner = Adw.Banner(title=_("Kein Abgleich: Der Server kennt deinen Account nicht."), button_label=_("Ansehen"))
+        self.stranger_banner.connect("button-clicked", lambda _b: self.explain_stranger())
+        content.add_top_bar(self.stranger_banner)
+        self.stranger_told = False
+        self.sync.stranger_listeners.append(self.show_stranger)
+        self.show_stranger()
 
-        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hhomogeneous=False)   # a board must not keep the notes wide
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, shrink_start_child=False)
         self.note_list = NoteList(self.sync)
         self.note_list.set_size_request(280, -1)
@@ -248,14 +298,15 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.note_list.connect("open-window", lambda _list, note_id: self.open_note_window(note_id))
         self.note_list.connect("open-key", lambda _list, key: self.sidebar.select(key) or self.select(key))
         self.note_list.search.connect("search-changed", lambda _entry: self.show_notes())
+        self.note_list.mark_search.connect("clicked", lambda _button: self.toggle_mark(self.searched()))
         self.note_pane = NotePane(self.sync)
         self.note_pane.editor.connect("edited", lambda _editor: self.save_current())
         self.note_pane.editor.note_title = self.link_title
         self.note_pane.editor.user_name = self.mention_name
         self.note_pane.editor.mention_people = lambda: self.mention_people(self.current_note)
         self.note_pane.editor.connect("link-requested", lambda _editor: self.show_link_choice())
-        self.note_pane.editor.connect("open-note", lambda _editor, note_id: self.open_linked_note(note_id))
-        self.note_pane.editor.connect("open-file", lambda _editor, block: self.open_attachment(block, self.note_pane.image_share))
+        self.note_pane.editor.connect("open-note", lambda _editor, note_id, heading: self.open_linked_note(note_id, heading))
+        self.note_pane.editor.connect("open-file", lambda _editor, block: self.open_attachment(block, self.note_pane.image_share, self.is_locked_note(self.current_note)))
         self.note_pane.editor.connect("link-line", lambda editor, url: self.make_link_preview(editor, self.current_note, url))
         # Drop files from the file manager into the note (like Apple): photos as photos, the rest attached.
         drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
@@ -264,7 +315,15 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.note_pane.connect("unlock-requested", lambda _pane: self.unlock_current())
         self.note_pane.connect("restore-requested", lambda _pane: self.restore_current())
         paned.set_start_child(self.note_list)
-        paned.set_end_child(self.note_pane)
+        # The recording stands beside the note, below it when there is no room (build_breakpoints).
+        self.looks = []          # quick looks that are open
+        self.recording = None
+        self.leaving = False
+        self.note_area = Gtk.Box()
+        self.note_pane.set_hexpand(True)
+        self.note_pane.set_vexpand(True)
+        self.note_area.append(self.note_pane)
+        paned.set_end_child(self.note_area)
         paned.set_position(320)
         self.stack.add_named(paned, "notes")
         self.list_view = ShoppingListView(self)
@@ -282,32 +341,80 @@ class LiNotesWindow(Adw.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self.on_key)
         self.add_controller(keys)
-        self.connect("close-request", lambda _window: self.drop_fresh_note() or False)
+        self.connect("close-request", lambda _window: self.keep_recording() or self.drop_fresh_note() or self.keep_unsaved() or False)
         vault_activity = Gtk.EventControllerKey()
         vault_activity.connect("key-pressed", lambda *_args: self.touch_vault() or False)
         self.add_controller(vault_activity)
 
     def build_breakpoints(self):
         """Adapt to the window width like GNOME apps: the sidebar folds away below 900 px,
-        below 620 px the note list and the note are shown one after the other."""
+        below 620 px the note list and the note are shown one after the other. In pixels a little earlier:
+        the header with all its buttons needs 671, whatever the text size (card fb296ff4)."""
         self.narrow = False
         self.narrow_note = False
         self.set_size_request(360, 420)
+        below = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1120sp"))
+        below.add_setter(self.note_area, "orientation", Gtk.Orientation.VERTICAL)
+        self.add_breakpoint(below)
         sidebar = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 900sp"))
+        sidebar.add_setter(self.note_area, "orientation", Gtk.Orientation.VERTICAL)
         sidebar.add_setter(self.split, "collapsed", True)
         sidebar.add_setter(self.split, "show-sidebar", False)
         self.add_breakpoint(sidebar)
         # Only one breakpoint applies at a time, so the narrow one folds the sidebar too.
-        single = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 620sp"))
+        single = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 620sp or max-width: 690px"))
+        single.add_setter(self.note_area, "orientation", Gtk.Orientation.VERTICAL)
         single.add_setter(self.split, "collapsed", True)
         single.add_setter(self.split, "show-sidebar", False)
-        single.connect("apply", lambda _bp: self.set_narrow(True))
+        single.connect("apply", lambda _bp: self.set_narrow(True, 1))
         single.connect("unapply", lambda _bp: self.set_narrow(False))
         self.add_breakpoint(single)
+        smallest = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 550px"))
+        smallest.add_setter(self.note_area, "orientation", Gtk.Orientation.VERTICAL)
+        smallest.add_setter(self.split, "collapsed", True)
+        smallest.add_setter(self.split, "show-sidebar", False)
+        smallest.connect("apply", lambda _bp: self.set_narrow(True, 2))
+        smallest.connect("unapply", lambda _bp: self.set_narrow(False))
+        self.add_breakpoint(smallest)
 
-    def set_narrow(self, narrow):
+    def set_narrow(self, narrow, overflow=0):
         self.narrow = narrow
+        self.overflow = overflow
+        self.update_tools()
         self.update_narrow()
+        self.board_view.set_narrow(narrow)
+        self.plan_view.set_narrow(narrow)
+
+    def update_tools(self):
+        """Which buttons of the header are shown, and which are in the menu at its end."""
+        notes = self.stack.get_visible_child_name() == "notes"
+        for button in (self.table_button, self.photo_button, self.attach_button, self.record_button, self.lock_button):
+            button.set_visible(self.overflow < 1)
+        for button in (self.checklist_button, self.share_button):
+            button.set_visible(self.overflow < 2)
+        for button in (self.view_toggle, self.sort_button, self.delete_button):
+            button.set_visible(notes and self.overflow < 2)
+        self.overflow_button.set_visible(self.overflow > 0)
+
+    def overflow_menu(self):
+        """In the order of the header; an action that is not possible now is grey there, too."""
+        menu, view, insert, note = Gio.Menu(), Gio.Menu(), Gio.Menu(), Gio.Menu()
+        if self.overflow > 1:
+            view.append(_("Liste (Strg+1)"), "win.list-view")
+            view.append(_("Galerie (Strg+2)"), "win.gallery-view")
+            view.append_submenu(_("Sortieren und Darstellung"), self.sort_menu)
+            insert.append(_("Checkliste"), "win.checklist")
+        insert.append(_("Tabelle einfügen"), "win.insert-table")
+        insert.append(_("Foto einfügen"), "win.insert-photo")
+        insert.append(_("Datei anhängen (PDF, Dokument …)"), "win.attach-file")
+        insert.append(_("Audio aufnehmen"), "win.record-audio")
+        note.append(self.lock_button.get_tooltip_text(), "win.lock-button")
+        if self.overflow > 1:
+            note.append(_("Notiz teilen …"), "win.share-note")
+            note.append(_("Löschen"), "win.delete-note")
+        for section in (view, insert, note):
+            menu.append_section(None, section)
+        return menu
 
     def show_note_narrow(self):
         self.narrow_note = True
@@ -320,7 +427,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
     def update_narrow(self):
         note = self.narrow and self.narrow_note and self.current_note is not None
         self.note_list.set_visible(not self.narrow or not note)
-        self.note_pane.set_visible(not self.narrow or note)
+        self.note_area.set_visible(not self.narrow or note)
         self.back_button.set_visible(note and self.stack.get_visible_child_name() == "notes")
 
     def build_format_popover(self, editor=None):
@@ -402,6 +509,19 @@ class LiNotesWindow(Adw.ApplicationWindow):
             row.set_child(line)
             row.connect("clicked", lambda _button, name=style: (popover.popdown(), self.paragraph(name, editor)))
             box.append(row)
+        # Note boxes (b51e91a0): once more takes the box away.
+        notes = Gtk.Box(homogeneous=True, margin_top=4, margin_bottom=4, css_classes=["linked"])
+        for kind, label in hints.LABELS.items():
+            sign = Gtk.DrawingArea(content_width=16, content_height=16, valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+            sign.set_draw_func(lambda _area, cr, width, height, kind=kind: hints.draw(
+                cr, kind, width / 2, height / 2, 7, Adw.StyleManager.get_default().get_dark()))
+            inside = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+            inside.append(sign)
+            inside.append(Gtk.Label(label=label))
+            button = Gtk.Button(child=inside, tooltip_text=_("Hinweis-Kästen"))
+            button.connect("clicked", lambda _button, kind=kind: (popover.popdown(), self.paragraph(kind, editor)))
+            notes.append(button)
+        box.append(notes)
         divider = Gtk.Button()
         divider.add_css_class("flat")
         line = Gtk.Box(spacing=16)
@@ -437,15 +557,20 @@ class LiNotesWindow(Adw.ApplicationWindow):
         formula.set_child(formula_line)
         formula.connect("clicked", lambda _b: (popover.popdown(), self.insert_math(editor)))
         pro.append(formula)
+        outline = Gtk.Button(child=Gtk.Label(label=_("Gliederung …"), xalign=0), css_classes=["flat"])
+        outline.connect("clicked", lambda _b: (popover.popdown(), self.show_outline(editor)))
+        pro.append(outline)
         box.append(pro)
-        popover.connect("show", lambda _p: pro.set_visible(self.pro_features()))
+        popover.connect("show", lambda _p: (pro.set_visible(self.pro_features()), outline.set_sensitive(bool((editor or self.note_pane.editor).outline()))))
         box.append(Gtk.Separator(margin_top=4, margin_bottom=4))
         sort_checked = Gtk.CheckButton(label=_("Abgehakte Objekte nach unten sortieren"))
         sort_checked.connect("toggled", lambda button: setattr(editor or self.note_pane.editor, "auto_sort_checked", button.get_active()))
         box.append(sort_checked)
         if editor is None:
             self.sort_checked = sort_checked
-        popover.set_child(box)
+        # As tall as the screen allows, the rest by scrolling: a popover that does not fit is not shown at all (374fa209).
+        popover.set_child(smoothscroll.enable(Gtk.ScrolledWindow(child=box, propagate_natural_height=True, propagate_natural_width=True,
+                                                                 hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=200, max_content_height=1000)))
         return popover
 
     def add_upload(self, upload):
@@ -463,10 +588,18 @@ class LiNotesWindow(Adw.ApplicationWindow):
             child = following
         self.uploads_box.set_visible(self.uploads_box.get_first_child() is not None)
 
-    def toast(self, text):
-        toast = Adw.Toast(title=text)
-        toast.set_timeout(3)
-        self.toasts.add_toast(toast)
+    def toast(self, text, seconds=3):
+        """seconds=0: stays until it is dismissed."""
+        self.toasts.add_toast(hint(text, seconds))
+
+    def undo_toast(self, text, back):
+        """„„Milch“ gelöscht   Rückgängig“ – only for the last one, and at once: toasts wait for each other otherwise (card bdbca841)."""
+        if self.undo is not None:
+            self.undo.dismiss()
+        shown = self.undo = hint(text, deleting.UNDO_SECONDS, _("Rückgängig"), back)
+        shown.set_priority(Adw.ToastPriority.HIGH)
+        shown.connect("dismissed", lambda toast: self.undo is toast and setattr(self, "undo", None))
+        self.toasts.add_toast(shown)
 
     # ========================================================
     # ACCOUNT
@@ -480,13 +613,26 @@ class LiNotesWindow(Adw.ApplicationWindow):
                     self.toast(_("Dieser Account hat schon ein Notizen-Passwort. Entferne zuerst die Sperre deiner gesperrten Notizen."))
                     return
                 if error is not None:
-                    self.toast(_("Verbinden fehlgeschlagen: {error_text}", error_text=error_text(error)))
+                    # The account exists by now; signing up again would fail (card 8c843b1c).
+                    dialog = Adw.AlertDialog(
+                        heading=_("Verbinden fehlgeschlagen"),
+                        body=error_text(error) + "\n\n" + _("Deine Notizen sind unverändert auf diesem Computer."))
+                    dialog.add_response("cancel", _("Abbrechen"))
+                    dialog.add_response("again", _("Erneut versuchen"))
+                    dialog.set_response_appearance("again", Adw.ResponseAppearance.SUGGESTED)
+                    dialog.set_default_response("again")
+                    dialog.set_close_response("cancel")
+                    dialog.connect("response", lambda _d, answer: answer == "again" and connect())
+                    dialog.present(self)
                     return
                 login.set_connecting(False)
                 self.vault_key = None
                 self.enter_main()
                 self.toast(_("Mit dem Server verbunden – deine Notizen werden hochgeladen."))
-            run_async(lambda: self.sync.connect_local(server, response, account), done)
+
+            def connect():
+                run_async(lambda: self.sync.connect_local(server, response, account), done)
+            connect()
             return
         self.sync.sign_in(server, response, account)
         self.enter_main()
@@ -523,9 +669,11 @@ class LiNotesWindow(Adw.ApplicationWindow):
             if error is not None:
                 self.toast(_("Offline – Änderungen werden später übertragen."))
             model.ensure_defaults(self.sync)
-            self.purge_trash()
+            if error is None:
+                self.purge_trash()       # only when it is known what was taken out again elsewhere (card 2ef6331f)
             self.sync.start()
             self.refresh_all()
+            self.update_rejected()
             self.on_status(self.sync.online)
 
         self.refresh_all()
@@ -537,13 +685,46 @@ class LiNotesWindow(Adw.ApplicationWindow):
         GLib.idle_add(lambda: self.note_list.list.grab_focus() and False)
         run_async(first_sync, done)
 
+    def update_rejected(self):
+        """The banner for refused changes, and a word about copies made meanwhile (card 8c843b1c)."""
+        count = len(self.sync.rejected())
+        if count:
+            self.rejected_banner.set_title(ngettext("Eine Änderung wurde nicht übertragen", "{n} Änderungen wurden nicht übertragen", count))
+        self.rejected_banner.set_revealed(count > 0)
+        self.tell_copies()
+
+    def tell_copies(self):
+        while self.sync.kept_copies:
+            self.toast(_("Gleichzeitig geändert – deine Fassung liegt zusätzlich als „{title}“ daneben.", title=self.sync.kept_copies.pop(0)), 0)
+        while self.sync.rescued:
+            self.toast(_("Kein Zugriff mehr – deine Fassung liegt als „{title}“ in deinen Notizen.", title=self.sync.rescued.pop(0)), 0)
+
+    def show_rejected(self):
+        reasons = {"too-large": _("Zu groß für den Server"), "forbidden": _("Du hast auf dem Server keinen Zugriff"),
+                   "unreadable": _("Lässt sich auf diesem Computer nicht öffnen")}
+        dialog = Adw.AlertDialog(heading=_("Nicht übertragen"),
+                                 body=_("Der Server hat diese Änderungen abgelehnt. Sie bleiben auf diesem Computer, bis du entscheidest."))
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        rows.add_css_class("boxed-list")
+        for object_id, _kind, title, reason in self.sync.rejected():
+            row = Adw.ActionRow(title=title or _("Ohne Titel"), subtitle=reasons.get(reason, _("Vom Server nicht angenommen")), use_markup=False)
+            drop = Gtk.Button(label=_("Verwerfen"), valign=Gtk.Align.CENTER)
+            drop.add_css_class("flat")
+            drop.connect("clicked", lambda _b, i=object_id: (dialog.close(), confirm(
+                self, _("Deine Änderung verwerfen?"), _("Danach gilt wieder die Fassung auf dem Server. Gibt es dort keine, ist der Eintrag weg."),
+                _("Verwerfen"), lambda: (self.sync.discard_rejected(i), self.update_rejected()))))
+            row.add_suffix(drop)
+            rows.append(row)
+        dialog.set_extra_child(Gtk.ScrolledWindow(child=rows, propagate_natural_height=True, max_content_height=280,
+                                                  hscrollbar_policy=Gtk.PolicyType.NEVER))
+        dialog.add_response("close", _("Schließen"))
+        dialog.add_response("again", _("Erneut versuchen"))
+        dialog.set_response_appearance("again", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response("close")
+        dialog.connect("response", lambda _d, answer: answer == "again" and (self.sync.retry_rejected(), self.update_rejected()))
+        dialog.present(self)
+
     def on_status(self, online):
-        if online is None:
-            # This device was signed out on the server.
-            self.sync.sign_out()
-            self.pages.set_visible_child_name("login")
-            self.toast(_("Dieses Gerät wurde abgemeldet."))
-            return
         self.sidebar.set_status(bool(online))
 
     def on_channel(self, channel):
@@ -563,6 +744,18 @@ class LiNotesWindow(Adw.ApplicationWindow):
             confirm(self, _("Alle Daten löschen?"),
                     _("Alle Notizen, Listen und Aufgaben auf diesem Computer werden endgültig gelöscht."), _("Löschen"), really)
             return
+        if self.sync.stranger:
+            confirm(self, _("Abmelden und Notizen löschen?"),
+                    _("Der Server kennt deinen Account nicht. Meldest du dich jetzt ab, sind die Notizen auf diesem Gerät weg. Vielleicht gibt es sie sonst nirgends mehr."),
+                    _("Abmelden und löschen"), really)
+            return
+        if open_changes := self.sync.unsent():
+            confirm(self, _("Noch nicht alles ist übertragen"), ngettext(
+                "Eine Änderung gibt es nur auf diesem Gerät. Meldest du dich jetzt ab, ist sie verloren.",
+                "{n} Änderungen gibt es nur auf diesem Gerät. Meldest du dich jetzt ab, sind sie verloren.", open_changes) + " " +
+                (_("Sieh sie dir vorher an.") if self.sync.rejected() else _("Warte lieber, bis du wieder Internet hast und alles übertragen ist.")),
+                _("Trotzdem abmelden"), really)
+            return
         confirm(self, _("Dieses Gerät abmelden?"),
                 _("Die Notizen bleiben auf dem Server. Zum erneuten Anmelden brauchst du ein anderes Gerät oder deine Schlüsseldatei."),
                 _("Abmelden"), really)
@@ -578,7 +771,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             )
             dialog.add_response("copy", _("Kopieren"))
             dialog.add_response("ok", _("Fertig"))
-            dialog.connect("response", lambda _d, r: r == "copy" and self.get_clipboard().set(code))
+            dialog.connect("response", lambda _d, r: r == "copy" and self.get_clipboard().set(invitation(code, self.sync.server)))
             dialog.present(self)
         run_async(self.sync.api.invite, done)
 
@@ -628,9 +821,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
 
     def show_note_tools(self, visible):
         self.note_tools.set_visible(visible)
-        self.view_toggle.set_visible(visible)
-        self.sort_button.set_visible(visible)
-        self.delete_button.set_visible(visible)
+        self.update_tools()
         self.update_narrow()
 
     def notes_for(self, key):
@@ -649,7 +840,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             return [n for n in notes if n.get("share") and not self.sync.get(n["data"].get("folder") or "")], _("Mit mir geteilt")
         if kind == "folder":
             folder = self.sync.get(object_id)
-            name = folder["data"].get("name", "Ordner") if folder else _("Ordner")
+            name = (folder and folder["data"].get("name")) or ngettext("Ordner", "Ordner", 1)
             return [n for n in notes if n["data"].get("folder") == object_id], name
         return notes, _("Alle Notizen")
 
@@ -662,7 +853,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         live = [n for n in sync.objects("note") if not n["data"].get("trashed")]
         entries = []
         for folder in sorted((f for f in sync.objects("folder") if model.folder_parent(sync, f) == folder_id), key=model.folder_sort_key):
-            entries.append(("folder:" + folder["id"], "folder", folder["data"].get("name", "Ordner"),
+            entries.append(("folder:" + folder["id"], "folder", folder["data"].get("name") or ngettext("Ordner", "Ordner", 1),
                             sum(1 for n in live if n["data"].get("folder") == folder["id"]), _("Ordner")))
         items = sync.objects("item")
         for shopping in sorted((l for l in sync.objects("list") if l["data"].get("folder") == folder_id and not model.archived(l)),
@@ -676,6 +867,12 @@ class LiNotesWindow(Adw.ApplicationWindow):
                             sum(1 for c in cards if c["data"].get("board") == board["id"] and not c["data"].get("archived")), _("Boards")))
         return entries
 
+    @staticmethod
+    def has_tags(note, wanted):
+        """Every tag of the filter is in the note, itself or a level below it (3644f8a0)."""
+        own = model.note_tags(note)
+        return all(any(model.tag_within(tag, want) for tag in own) for want in wanted)
+
     def show_notes(self, keep_note=True):
         # A search also finds what is in the archive (marked "im Archiv" in the list).
         self.searching_archive = bool(self.note_list.search.get_text().strip())
@@ -683,13 +880,20 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.searching_archive = False
         tags = self.sidebar.active_tags
         if tags:
-            notes = [n for n in notes if tags <= model.note_tags(n)]
+            notes = [n for n in notes if self.has_tags(n, tags)]
             title += " · " + " ".join("#" + tag for tag in sorted(tags))
         query = self.note_list.search.get_text().strip().lower()
         if query:
-            notes = [n for n in notes if query in model.note_text(n).lower()
-                     or query in model.note_title(n).lower()]
+            notes = [n for n in notes if model.note_matches(n, query)]
             title = _("Suche: {query}", query=query)
+            kept = marks.has(self.sync.marks(), self.searched())
+            line = Gtk.Box(spacing=8)
+            line.append(Icon("bookmark", 14))
+            text = _("Lesezeichen für diese Suche entfernen") if kept else _("Suche als Lesezeichen merken")
+            line.append(Gtk.Label(label=text, xalign=0, ellipsize=Pango.EllipsizeMode.END, css_classes=["caption"]))          # never wider than the list
+            self.note_list.mark_search.set_tooltip_text(text)
+            self.note_list.mark_search.set_child(line)
+        self.note_list.mark_search.set_visible(bool(query))
         selected = self.current_note if keep_note else None
         if selected and selected not in {n["id"] for n in notes}:
             selected = None
@@ -763,14 +967,95 @@ class LiNotesWindow(Adw.ApplicationWindow):
             return
         self.editing_blocks = blocks
         was_unread = activity.unread(note, self.sync.user_id)
-        changes = activity.changes(note, blocks, self.sync.user_id)
+        changes = activity.changes(note, blocks, self.sync.user_id, self.sync.seen_key())
         self.note_pane.show_note(note, blocks, editable=not note["data"].get("trashed"))
         if changes:
             self.note_pane.show_changes(changes, self.sync.user_name(note["updated_by"]), model.modified(note))
-        activity.remember(note, blocks)
+        activity.remember(note, blocks, self.sync.seen_key())
         if was_unread:
             GLib.idle_add(lambda: self.refresh_list_only() and False)  # the dot goes away
         self.update_note_actions()
+
+    def day_folder(self):
+        """Where the notes for a day go: the folder chosen for them, else my own one."""
+        return (self.sync.get(self.sync.settings().get("day_folder") or "")
+                or self.sync.get(model.default_private_folder(self.sync.user_id)))
+
+    def open_today(self, now=None):
+        """The note for today: opens it, or makes it from the template "Tagebuch" (34ea608b)."""
+        now = now or datetime.datetime.now()
+        self.note_pane.editor.flush()
+        note = model.day_note(self.sync.objects("note"), now.date(), self.sync.user_id)
+        made = note is None
+        if made:
+            folder = self.day_folder()
+            diary = next(blocks for key, _name, blocks in model.BUILTIN_TEMPLATES if key == "tagebuch")
+            wanted = model.day_id(now.date(), self.sync.user_id)
+            note = self.sync.put("note", {
+                "folder": folder["id"] if folder else None, "day": now.date().isoformat(), "body": model.fill_template(diary, now),
+                "created": time.time(), "modified": time.time(),
+            }, folder.get("share") if folder else None, None if self.sync.known(wanted) else wanted, notify=False)
+        self.open_linked_note(note["id"])
+        self.sidebar.refresh()
+        if made:
+            buffer = self.note_pane.editor.get_buffer()
+            buffer.place_cursor(buffer.get_end_iter())
+        self.note_pane.editor.grab_focus()
+
+    def keep_days_here(self):
+        """The folder of the menu gets the notes for a day from now on."""
+        chosen, settings = getattr(self, "menu_target", None), self.sync.settings()
+        settings.pop("day_folder", None)
+        if chosen != model.default_private_folder(self.sync.user_id):
+            settings["day_folder"] = chosen
+        self.sync.put("settings", settings, None, f"settings-{self.sync.user_id}")
+
+    def keep_recording(self):
+        """Closing the window would throw away what is recorded: ask first."""
+        if self.recording is None:
+            return False
+        self.recording.ask_close(then=self.close)
+        return True
+
+    def show_unsaved(self):
+        self.unsaved_banner.set_revealed(self.sync.unsaved)
+
+    def show_stranger(self):
+        """The window comes by itself once, then the line stays and its button opens it."""
+        self.stranger_banner.set_revealed(self.sync.stranger)
+        if self.sync.stranger and not self.stranger_told:
+            self.explain_stranger()
+        self.stranger_told = self.sync.stranger
+        if self.sync.older_backup:
+            self.sync.older_backup = False
+            dialog = Adw.AlertDialog(heading=_("Auf dem Server liegt ein älterer Stand"), body=_("Auf dem Server wurde eine Sicherung eingespielt. LiNotes schickt noch einmal, was auf diesem Gerät neuer ist. Öffne LiNotes bitte auch auf deinen anderen Geräten. Was du gelöscht hast, kann wieder auftauchen. Lösch es dann noch einmal."))
+            dialog.add_response("ok", _("OK"))
+            dialog.present(self)
+
+    def explain_stranger(self):
+        dialog = Adw.AlertDialog(heading=_("Der Server kennt deinen Account nicht"), body=_("LiNotes hat auf diesem Gerät nichts gelöscht. Du kannst weiterschreiben, aber gerade wird nichts abgeglichen. Frag die Person, die den Server betreibt: Vielleicht ist nach einem Update der falsche Datenordner eingetragen, oder dein Account wurde gelöscht. Melde dich bis dahin nicht ab, sonst verlierst du die Notizen auf diesem Gerät."))
+        dialog.add_response("ok", _("OK"))
+        dialog.add_response("again", _("Erneut versuchen"))
+        dialog.set_close_response("ok")
+        dialog.set_response_enabled("again", self.sync.may_ask())
+
+        def tried(known, _error):
+            if not known:
+                self.toast(_("Der Server kennt deinen Account immer noch nicht."))
+        dialog.connect("response", lambda _d, answer: answer == "again" and run_async(self.sync.ask_again, tried))
+        dialog.present(self)
+
+    def keep_unsaved(self):
+        """Ending now would lose what does not fit on the disk: ask first. Only the last window ends LiNotes."""
+        if not self.sync.unsaved or self.leaving or any(w is not self and w.get_visible() for w in self.get_application().get_windows()):
+            return False
+
+        def leave():
+            self.leaving = True
+            self.close()
+        confirm(self, _("LiNotes trotzdem beenden?"), _("Der Speicher ist voll. Deine letzten Änderungen sind nicht gesichert und gehen verloren, wenn du LiNotes jetzt beendest."),
+                _("Trotzdem beenden"), leave)
+        return True
 
     def drop_fresh_note(self, refresh=False):
         """Delete the note made here if it is still empty now that it is left (Apple does the same:
@@ -780,7 +1065,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             return
         self.note_pane.editor.flush()
         note = self.sync.get(note_id)
-        if note is None or note["data"].get("trashed") or note["data"].get("enc"):
+        if note is None or note["data"].get("trashed") or note["data"].get("enc") or self.recording is not None and self.recording.note_id == note_id:
             return
         if not model.is_empty_body(model.note_blocks(note)):
             return
@@ -799,7 +1084,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         if self.vault_key is None:
             return None
         try:
-            blocks = vault.open_box(self.vault_key, note["data"]["enc"])["body"]
+            blocks = self.open_locked(note["data"])
         except Exception:
             return None
         self.touch_vault()
@@ -854,7 +1139,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             editor.buffer.disconnect(handler)
             popover.popdown()
             popover.unparent()
-            editor.finish_link(choice[0] if choice else None, choice[1] if choice else None)
+            editor.finish_link(*((choice[0], choice[1], choice[3]) if choice else ()))
 
         def fill():
             query = editor.pending_link_query()
@@ -862,16 +1147,17 @@ class LiNotesWindow(Adw.ApplicationWindow):
                 GLib.idle_add(lambda: close() and False)
                 return
             if mention:
-                found[:] = [(uid, name, "") for uid, name in editor.mention_people() if query.lower() in name.lower()]
+                found[:] = [(uid, name, "", None) for uid, name in editor.mention_people() if query.lower() in name.lower()]
             else:
                 found[:] = [(note["id"], model.note_title(note),
-                             (self.sync.get(note["data"].get("folder") or "") or {}).get("data", {}).get("name", ""))
-                            for note in model.link_choices(self.sync.objects("note"), exclude=exclude, query=query)]
+                             (self.sync.get(note["data"].get("folder") or "") or {}).get("data", {}).get("name", ""), None)
+                            for note in ([] if "#" in query else model.link_choices(self.sync.objects("note"), exclude=exclude, query=query))]
+                found.extend((note["id"], title := model.note_title(note), title, heading) for note, heading in model.heading_choices(self.sync.objects("note"), query))
             while (row := listbox.get_row_at_index(0)) is not None:
                 listbox.remove(row)
-            for _id, title, place_name in found:
+            for _id, title, place_name, heading in found:
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=4, margin_bottom=4)
-                box.append(Gtk.Label(label=("@" if mention else "") + title, xalign=0, ellipsize=Pango.EllipsizeMode.END))
+                box.append(Gtk.Label(label=heading or ("@" if mention else "") + title, xalign=0, ellipsize=Pango.EllipsizeMode.END))
                 if place_name:
                     place = Gtk.Label(label=place_name, xalign=0)
                     place.add_css_class("dim-label")
@@ -940,7 +1226,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             return []
         return [(uid, self.sync.user_name(uid)) for uid in self.sync.share_members(note["share"]) if uid != self.sync.user_id]
 
-    def open_linked_note(self, note_id):
+    def open_linked_note(self, note_id, heading=None):
         note = self.sync.get(note_id)
         if note is None or note["data"].get("trashed"):
             self.toast(_("Die verlinkte Notiz gibt es nicht mehr."))
@@ -954,6 +1240,16 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.open_note(note_id)
         self.show_notes(keep_note=True)
         self.show_note_narrow()
+        if heading and self.note_pane.get_visible_child_name() == "editor" and not self.to_heading(heading):
+            self.toast(_("Die Überschrift „{text}“ gibt es in dieser Notiz nicht mehr.", text=heading))
+
+    def to_heading(self, text):
+        """Two of the same name: the first."""
+        editor = self.note_pane.editor
+        line = next((line for line, rank, found in editor.outline() if rank and found == text), None)
+        if line is not None:
+            editor.show_heading(line)
+        return line is not None
 
     def save_current(self):
         note = self.sync.get(self.current_note) if self.current_note else None
@@ -962,15 +1258,66 @@ class LiNotesWindow(Adw.ApplicationWindow):
         blocks = self.note_pane.editor.to_blocks()
         if blocks == self.editing_blocks:
             return
-        self.editing_blocks = blocks
-        self.store_note(note["id"], blocks, self.note_pane.editor)
+        before, self.editing_blocks = self.editing_blocks, blocks
+        self.store_note(note["id"], blocks, self.note_pane.editor, before)
 
-    def store_note(self, note_id, blocks, source):
+    def combine_blocks(self, note, before, blocks):
+        """The note may have changed elsewhere while someone was typing here: put both together (card bb77f3d7). What
+        cannot be combined stays as a copy of the note with the text typed here."""
+        now = self.note_body(note)
+        if now is None or before is None or now == before:
+            return blocks
+        merged, copy_needed = merge("note", {"body": before}, {"body": blocks}, {"body": now}, "")
+        if copy_needed:
+            data = self.sync.marked_copy(dict({k: v for k, v in note["data"].items() if k != "enc"}, body=blocks))
+            if note["data"].get("enc"):
+                body = data.pop("body")
+                data["enc"] = vault.seal(self.vault_key, {"body": body})
+                data["title"] = model.blocks_title(body)
+            made = self.sync.put("note", data, note.get("share"), notify=False)
+            self.sync.kept_copies.append(model.note_title(made))
+            self.tell_copies()
+        return merged["body"]
+
+    def keep_typed(self, note, blocks):
+        """The note cannot be opened any more with the key used here: the notes password was changed on another device (card 2ab6d7bd). What
+        was typed stays as a copy and the note as it came. Sealed with the key from before, which the new password opens too (frueher)."""
+        data = self.sync.marked_copy(dict(note["data"], title=model.blocks_title(blocks)))
+        data["enc"] = vault.seal(self.vault_key, {"body": blocks})
+        data["modified"] = time.time()
+        known = self.typed_copies.get(note["id"])          # one copy, whatever is typed until it is locked
+        made = self.sync.put("note", data, note.get("share"), known, notify=False)
+        self.sync.keep_spare(self.vault_key)
+        if known is None:
+            self.typed_copies[note["id"]] = made["id"]
+            self.sync.kept_copies.append(model.note_title(made))
+            self.tell_copies()
+        GLib.idle_add(self.lock_outdated)
+
+    def lock_outdated(self):
+        """Another device changed the notes password: lock, and the new one is asked for."""
+        existing = self.vault_object()
+        if self.vault_key is not None and not self.changing_vault and existing is not None and not vault.fits(existing["data"], self.vault_key):
+            self.sync.keep_spare(self.vault_key)          # what was written with it and is on its way
+            self.lock_all()
+            self.typed_copies.clear()
+            self.refresh_list_only()
+            self.toast(_("Das Notizen-Passwort wurde auf einem anderen Gerät geändert. Entsperre deine Notizen mit dem neuen."), 0)
+        return False
+
+    def store_note(self, note_id, blocks, source, before=None):
         """Save edited blocks (from the main editor or a note window) and show them in
-        the other places the note is open."""
+        the other places the note is open. [before]: what the editor had loaded."""
         note = self.sync.get(note_id)
         if note is None or note["data"].get("trashed"):
             return
+        if note["data"].get("enc") and self.vault_key is not None and self.note_body(note) is None:
+            if blocks != before:
+                self.keep_typed(note, blocks)
+            return
+        typed, blocks = blocks, self.combine_blocks(note, before, blocks)
+        if blocks != typed:
+            source = None   # the place it was typed in needs the combined text as well
         data = dict(note["data"])
         data["modified"] = time.time()
         if data.get("enc"):
@@ -982,7 +1329,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         else:
             data["body"] = blocks
         self.sync.put("note", data, note.get("share"), note["id"], notify=False)
-        activity.remember(self.sync.get(note_id), blocks)
+        activity.remember(self.sync.get(note_id), blocks, self.sync.seen_key())
         if note_id == self.current_note and self.note_pane.get_visible_child_name() == "editor":
             if source is not self.note_pane.editor:
                 self.editing_blocks = blocks
@@ -998,6 +1345,8 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.show_notes()
 
     def update_note_actions(self):
+        if self.recording is not None:
+            self.recording.follow(self.current_note)
         note = self.sync.get(self.current_note) if self.current_note else None
         has = note is not None
         for name in ("delete-note", "toggle-lock", "lock-button", "move-note", "pin-note", "duplicate-note", "insert-photo", "insert-table", "attach-file",
@@ -1038,16 +1387,17 @@ class LiNotesWindow(Adw.ApplicationWindow):
         note = self.sync.get(self.current_note)
         if note is None:
             return
-        data = dict(note["data"])
-        data.pop("trashed", None)
-        if not self.sync.get(data.get("folder") or ""):
-            data["folder"] = model.default_private_folder(self.sync.user_id)
-            self.sync.put("note", data, None if note["owner"] == self.sync.user_id else note.get("share"), note["id"])
-        else:
-            self.sync.put("note", data, note.get("share"), note["id"])
-        self.toast(_("Notiz wiederhergestellt"))
-        self.refresh_list_only()
-        self.open_note(note["id"])
+
+        def done(home, error):
+            if error:
+                self.toast(error_text(error))
+                return
+            self.toast(_("Notiz wiederhergestellt. Ihren Ordner gibt es nicht mehr, sie liegt jetzt in „{name}“.", name=home) if home
+                       else _("Notiz wiederhergestellt"))
+            self.refresh_list_only()
+            if self.current_note == note["id"]:          # perhaps something else was opened meanwhile
+                self.open_note(note["id"])
+        run_async(lambda: self.sync.restore_note(note["id"]), done)
 
     def purge_trash(self):
         limit = time.time() - TRASH_DAYS * 86400
@@ -1069,6 +1419,8 @@ class LiNotesWindow(Adw.ApplicationWindow):
         data = dict(note["data"])
         data["modified"] = data["created"] = time.time()
         data.pop("pinned", None)
+        data.pop("day", None)
+        data.pop("aliases", None)
         copy = self.sync.put("note", data, note.get("share"))
         self.current_note = copy["id"]
         self.refresh_list_only()
@@ -1082,7 +1434,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         blocks = self.note_pane.editor.to_blocks() if self.note_pane.get_visible_child_name() == "editor" \
             else model.note_blocks(note)
         title = model.blocks_title(blocks) or _("Notiz")
-        modified = time.strftime("%d.%m.%Y %H:%M", time.localtime(note["data"].get("modified") or time.time()))
+        modified = dates.stamp(note["data"].get("modified") or time.time())
         return note, title, f"{title} · {modified}", blocks
 
     def write_note_pdf(self, path):
@@ -1108,14 +1460,14 @@ class LiNotesWindow(Adw.ApplicationWindow):
                 return
             path = path if path.lower().endswith(".pdf") else path + ".pdf"
             self.write_note_pdf(path)
-            self.toast(_("PDF gespeichert: {name}", name=Path(path).name))
+            self.toast(_("PDF gesichert: {name}", name=Path(path).name))
         dialog.save(self, None, chosen)
 
     def print_note(self):
         """The usual print dialog; the note goes to the printer as PDF."""
         if self.note_for_print() is None:
             return
-        folder = Path(tempfile.mkdtemp(prefix="linotes-print-"))
+        folder = self.sync.files.print_folder()
         path = str(folder / "notiz.pdf")
         title = self.write_note_pdf(path)
         dialog = Gtk.PrintUnixDialog(title=_("Drucken"), transient_for=self, modal=True)
@@ -1152,24 +1504,43 @@ class LiNotesWindow(Adw.ApplicationWindow):
         if note is None:
             return
         folders = sorted(self.sync.objects("folder"), key=lambda f: (bool(f.get("share")), model.folder_path(self.sync, f).lower()))
-        choices = [(f["id"], model.folder_path(self.sync, f) + (" (geteilt)" if f.get("share") else ""))
+        choices = [(f["id"], model.folder_label(self.sync, f))
                    for f in folders if f["id"] != note["data"].get("folder")]
+        # Someone else's shared note cannot go into a private folder (move_note_to): no folder that would stay empty (f39f064f).
+        may_leave = not note.get("share") or note["owner"] == self.sync.user_id
         if not choices:
+            if may_leave:
+                self.move_note_to_new_folder(note["id"])
+            else:
+                self.toast(_("Nur wer die Notiz erstellt hat, kann sie in einen anderen Bereich verschieben."))
             return
         dialog = Adw.AlertDialog(heading=_("Verschieben nach"),
                                  body=_("Notizen in geteilten Ordnern sehen alle, mit denen der Ordner geteilt ist."))
         dropdown = Gtk.DropDown.new_from_strings([label for _id, label in choices])
         dialog.set_extra_child(dropdown)
         dialog.add_response("cancel", _("Abbrechen"))
+        if may_leave:
+            dialog.add_response("new", _("Neuer Ordner") + " …")
         dialog.add_response("ok", _("Verschieben"))
         dialog.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
 
         def on_response(_dialog, response):
             if response == "ok":
                 self.move_note_to(note["id"], choices[dropdown.get_selected()][0])
+            elif response == "new":
+                self.move_note_to_new_folder(note["id"])
 
         dialog.connect("response", on_response)
         dialog.present(self)
+
+    def move_note_to_new_folder(self, note_id):
+        """Asks for a name; only with one is there a folder, and the note goes into it."""
+        def create(name, _choice):
+            folder = self.sync.put("folder", {"name": name, "order": time.time()})
+            self.sidebar.refresh()
+            self.move_note_to(note_id, folder["id"])
+        ask_text(self, _("Neuer Ordner"), create, placeholder=_("Name"), action=_("Erstellen"),
+                 body=_("Neue Ordner sind privat. Mit Rechtsklick → „Teilen …“ kannst du sie freigeben."))
 
     def move_note_to(self, note_id, folder_id):
         """Move a note into a folder (from the dialog or by drag and drop)."""
@@ -1185,16 +1556,20 @@ class LiNotesWindow(Adw.ApplicationWindow):
             self.toast(_("Nur wer die Notiz erstellt hat, kann sie in einen anderen Bereich verschieben."))
             return
 
+        target = self.sync.share_after_move(note, folder_id)          # shared on its own it stays so in a private folder (b12a85f8)
+
         def move():
-            current = self.sync.get(note_id)
-            data = self.sync.rekey_files(current, share) if share != current.get("share") else dict(current["data"])
-            data["folder"] = folder["id"]
-            self.sync.put("note", data, share, current["id"], notify=False)
+            self.sync.change_share([(note_id, target)], {note_id: {"folder": folder["id"]}})
             self.sync.emit_from_thread({note_id})
 
-        run_async(move, lambda _r, error: (self.toast(_("Verschieben fehlgeschlagen: {error}", error=error)) if error
-                                           else self.toast(_("Nach „{name}“ verschoben", name=folder['data'].get('name'))),
-                                           self.refresh_list_only()))
+        def start():
+            run_async(move, lambda _r, error: (self.toast(_("Verschieben fehlgeschlagen: {error}", error=error_text(error) if isinstance(error, OfflineError) else error)) if error
+                                               else self.toast(_("Nach „{name}“ verschoben", name=folder['data'].get('name'))),
+                                               self.refresh_list_only()))
+        if self.sync.loses_by_moving(note_id, folder_id):
+            confirm(self, short_name(model.note_title(note)), loses_text(folder), _("Verschieben"), start, destructive=False)
+        else:
+            start()
 
     def move_object_to(self, object_id, folder_id):
         """Move a folder, list or board into a folder (None = top / no folder) – dialog or drag and drop."""
@@ -1212,10 +1587,19 @@ class LiNotesWindow(Adw.ApplicationWindow):
             return
         if folder_id:
             self.sidebar.collapsed.discard(folder_id)
+        shared = bool(self.sync.share_after_move(obj, folder_id)) and self.sync.locked_inside(object_id) > 0
+        done = _("Verschoben – gesperrte Notizen darin bleiben privat") if shared else _("Verschoben")
         # Into or out of a shared folder everything inside is re-encrypted – may take a moment.
-        run_async(lambda: self.sync.move_to_folder(object_id, folder_id),
-                  lambda _result, error: (self.toast(_("Verschieben fehlgeschlagen: {error}", error=error)) if error else self.toast(_("Verschoben")),
-                                          self.refresh_all()))
+        def start():
+            run_async(lambda: self.sync.move_to_folder(object_id, folder_id),
+                      lambda _result, error: (self.toast(_("Verschieben fehlgeschlagen: {error}", error=error_text(error) if isinstance(error, OfflineError) else error)) if error else self.toast(done),
+                                              self.refresh_all()))
+        if obj["kind"] == "folder" and self.sync.loses_inside_by_moving(object_id, folder_id):
+            confirm(self, short_name(obj["data"].get("name") or ""), loses_inside_text(), _("Verschieben"), start, destructive=False)
+        elif folder_id and self.sync.loses_by_moving(object_id, folder_id):
+            confirm(self, short_name(obj["data"].get("name") or ""), loses_text(self.sync.get(folder_id)), _("Verschieben"), start, destructive=False)
+        else:
+            start()
 
     def drop_on(self, target, payload):
         """Drag and drop onto the sidebar. target: "folder:<id>" or a section ("Notizen",
@@ -1296,38 +1680,49 @@ class LiNotesWindow(Adw.ApplicationWindow):
         uploads.start(self, path.name, content, note.get("share"), done)
 
     def record_audio(self, editor=None, note_id=None):
-        """Like Apple: record with the microphone; the recording is attached encrypted."""
+        """Like Apple: record with the microphone beside the note; the recording is attached encrypted."""
         editor = editor or self.note_pane.editor
         note = self.sync.get(note_id or self.current_note) if (note_id or self.current_note) else None
         if note is None or note["data"].get("enc") or note["data"].get("trashed"):
             return
-        folder = Path(GLib.get_user_cache_dir()) / "linotes" / "recordings"
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        name = audio.recording_name()
+        if self.recording is not None:          # one at a time: show where it runs
+            self.open_note(self.recording.note_id)
+            return
+        note_id = note["id"]
 
-        def recorded(path, length, error):
-            if error is not None:
-                self.toast(error)
+        def usable():
+            now = self.sync.get(note_id)
+            return now if now is not None and not now["data"].get("enc") and not now["data"].get("trashed") else None
+
+        def deliver(path, name, length, answer):
+            now = usable()
+            if now is None:
+                self.toast(_("Die Notiz ist gesperrt oder gelöscht. Die Aufnahme bleibt hier, bis die Notiz wieder offen ist."))
+                answer(False)
                 return
             content = path.read_bytes()
-            path.unlink(missing_ok=True)
-            if len(content) > MAX_ATTACHMENT:
-                self.toast(_("Die Aufnahme ist zu lang (höchstens {value} MB, etwa 90 Minuten).", value=MAX_ATTACHMENT // 1024 // 1024))
-                return
 
             def done(file_id, error):
-                if error is not None:
-                    self.toast(error_text(error))
+                if error is not None or usable() is None:
+                    self.toast(error_text(error) if error is not None else _("Die Notiz ist gesperrt oder gelöscht. Die Aufnahme bleibt hier, bis die Notiz wieder offen ist."))
+                    answer(False)
                     return
-                self.deliver_upload(note["id"], editor, {"t": "file", "f": file_id, "n": name, "m": audio.MIME,
-                                                         "b": len(content), "d": round(length, 1)})
-            uploads.start(self, name, content, note.get("share"), done)
+                self.deliver_upload(note_id, editor, {"t": "file", "f": file_id, "n": name, "m": audio.MIME, "b": len(content), "d": round(length, 1)})
+                answer(True)
+            uploads.start(self, name, content, now.get("share"), done)
+
+        def gone():
+            self.note_area.remove(self.recording)
+            self.recording = None
+            self.record_button.remove_css_class("recording")
         try:
-            dialog = audio.RecordDialog(folder / name, recorded)
+            self.recording = recording.RecordPanel(recording.folder(), note_id,
+                                         lambda name: model.note_title(self.sync.get(name)) if self.sync.get(name) else "", MAX_ATTACHMENT, deliver, gone, self.toast)
         except Exception as error:
             self.toast(_("Aufnahme nicht möglich: {error}", error=error))
             return
-        dialog.present(self)
+        self.record_button.add_css_class("recording")
+        self.note_area.append(self.recording)
 
     def drop_file(self, file):
         note = self.sync.get(self.current_note) if self.current_note else None
@@ -1427,7 +1822,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         run_async(build, done)
 
     def toggle_archive(self, object_id):
-        """Into the archive or back – for everyone the item is shared with (Olaf, 04.10.2026)."""
+        """Into the archive or back – for everyone the item is shared with."""
         obj = self.sync.get(object_id) if object_id else None
         if obj is None:
             return
@@ -1478,15 +1873,12 @@ class LiNotesWindow(Adw.ApplicationWindow):
             return
         self.sync.update(note_id, body=list(model.note_blocks(note)) + [block], modified=time.time())
 
-    def open_attachment(self, block, share):
+    def open_attachment(self, block, share, locked=False):
         """Decrypt the file into a private folder under its own name and show it in a quick look
         inside LiNotes (another app only via "Teilen")."""
         def fetch():
             source = self.sync.fetch_file(block["f"], share)
-            folder = Path(GLib.get_user_cache_dir()) / "linotes" / "open" / block["f"].partition(":")[2][:12]
-            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-            target = folder / (Path(block.get("n") or "Datei").name)
-            shutil.copyfile(source, target)
+            target = self.sync.files.opened(source, block.get("n"))
             return target
 
         def done(target, error):
@@ -1494,7 +1886,13 @@ class LiNotesWindow(Adw.ApplicationWindow):
                 self.toast(error_text(error))
                 return
             from .quicklook import QuickLook
-            QuickLook(self, target, block.get("n"), block.get("m")).present(self)
+            if locked and self.vault_key is None:          # locked meanwhile
+                self.sync.files.close(target)
+                return
+            look = QuickLook(self, target, block.get("n"), block.get("m"), files=self.sync.files, locked=locked)
+            self.looks.append(look)
+            look.connect("closed", lambda _look: self.looks.remove(look))
+            look.present(self)
         run_async(fetch, done)
 
     def format_target(self, editor):
@@ -1542,6 +1940,130 @@ class LiNotesWindow(Adw.ApplicationWindow):
         if (target := self.format_target(editor)):
             target.toggle_inline(name)
 
+    def ask_aliases(self):
+        """Other names the note is found by (40fa387d)."""
+        note = self.sync.get(self.current_note) if self.current_note else None
+        if note is None or note["data"].get("trashed"):
+            return
+
+        def save(typed, _choice):
+            now = self.sync.get(note["id"])
+            if now is not None:
+                self.sync.put("note", model.with_aliases(now["data"], typed), now.get("share"), now["id"])
+        body = _("Weitere Namen für diese Notiz, durch Komma getrennt. Die Suche und „>>“ finden sie auch darunter.")
+        if note["data"].get("enc"):
+            body += " " + _("Sie bleiben sichtbar wie der Titel, auch solange die Notiz gesperrt ist.")
+        ask_text(self, _("Alternative Titel"), save, text=", ".join(model.aliases(note)), placeholder=_("z. B. Einkauf, Vorräte"), body=body, empty=True)
+
+    def show_outline(self, editor=None):
+        """The headings of the note; a click goes there (4855958f)."""
+        editor = editor or self.note_pane.editor
+        dialog = Adw.Dialog(title=_("Gliederung"), content_width=420)
+        listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"], valign=Gtk.Align.START,
+                              margin_start=16, margin_end=16, margin_top=8, margin_bottom=16)
+        headings = editor.outline()
+        for _line, rank, title in headings:
+            listbox.append(Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END, margin_top=9, margin_bottom=9,
+                                     margin_end=12, margin_start=12 + 18 * max(0, rank - 1), css_classes=["heading"] if rank < 2 else []))
+
+        def go(_list, row):
+            dialog.close()
+            editor.show_heading(headings[row.get_index()][0])
+        listbox.connect("row-activated", go)
+        view = Adw.ToolbarView(content=smoothscroll.enable(Gtk.ScrolledWindow(child=listbox, propagate_natural_height=True, max_content_height=480,
+                                                                              hscrollbar_policy=Gtk.PolicyType.NEVER)))
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+        dialog.present(editor.get_root())
+        return dialog
+
+    # --- bookmarks (8e7f3e21) ---
+
+    def mark_label(self, mark):
+        """(what the row says, where it is or None)"""
+        if mark["k"] == "search":
+            view = mark.get("in") or "all"
+            return mark["q"], self.notes_for(view)[1] if view != "all" else None
+        title = model.note_title(self.sync.get(mark["n"])) or _("Neue Notiz")
+        return (mark.get("x") or title, title) if mark["k"] == "heading" else (title, None)
+
+    def searched(self):
+        """The search that is to be seen, as a bookmark."""
+        return marks.search(self.note_list.search.get_text(), self.current_key)
+
+    def toggle_mark(self, mark):
+        had = marks.has(self.sync.marks(), mark)
+        self.sync.set_marks(marks.toggle(self.sync.marks(), mark))
+        self.refresh_list_only()
+        self.toast(_("Lesezeichen entfernt") if had else _("Lesezeichen gesetzt – du findest es in der Ordnerübersicht."))
+
+    def open_mark(self, mark):
+        if not self.sync.mark_usable(mark):
+            return
+        if mark["k"] == "search":
+            view = mark.get("in") or "all"
+            if view.startswith("folder:") and self.sync.get(view[7:]) is None:
+                view = "all"          # the folder searched in is gone: search everywhere
+            self.sidebar.select(view, emit=False)
+            self.select(view)
+            self.note_list.search.set_text(mark["q"])
+            self.show_notes()
+            return
+        self.open_linked_note(mark["n"])
+        if mark["k"] == "heading":
+            self.to_heading(mark.get("x"))          # renamed or gone since: the note begins at its top
+
+    def mark_menu(self, mark, widget, x, y):
+        self.menu_mark = mark
+        menu, seen = Gio.Menu(), self.sidebar.marks
+        if not marks.same(seen[0], mark):
+            menu.append(_("Nach oben"), "win.mark-up")
+        if not marks.same(seen[-1], mark):
+            menu.append(_("Nach unten"), "win.mark-down")
+        menu.append(_("Lesezeichen entfernen"), "win.mark-remove")
+        self.popup_menu(menu, widget, x, y)
+
+    def move_mark(self, by):
+        self.sync.set_marks(marks.move(self.sync.marks(), self.menu_mark, by, self.sync.mark_usable))
+        self.sidebar.refresh()
+
+    def headings_to_mark(self):
+        """[(rank, text)] of the open note, each text once; nothing from a locked one."""
+        note = self.sync.get(self.current_note) if self.current_note else None
+        if note is None or note["data"].get("enc") or note["data"].get("trashed"):
+            return []
+        found = {}
+        for _line, rank, text in self.note_pane.editor.outline():
+            if rank:
+                found.setdefault(text, rank)
+        return [(rank, text) for text, rank in found.items()]
+
+    def ask_mark_heading(self):
+        note_id, headings = self.current_note, self.headings_to_mark()
+        if not headings:
+            return None
+        dialog = Adw.Dialog(title=_("Überschrift merken"), content_width=420)
+        listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"], valign=Gtk.Align.START,
+                              margin_start=16, margin_end=16, margin_top=8, margin_bottom=16)
+        kept = self.sync.marks()
+        for rank, title in headings:
+            line = Gtk.Box(spacing=8, margin_top=9, margin_bottom=9, margin_end=12, margin_start=12 + 18 * (rank - 1))
+            line.append(Gtk.Label(label=title, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END, css_classes=["heading"] if rank < 2 else []))
+            if marks.has(kept, marks.heading(note_id, title)):
+                line.append(Gtk.Image(icon_name="object-select-symbolic", tooltip_text=_("Lesezeichen entfernen")))
+            listbox.append(line)
+
+        def choose(_list, row):
+            dialog.close()
+            self.toggle_mark(marks.heading(note_id, headings[row.get_index()][1]))
+        listbox.connect("row-activated", choose)
+        view = Adw.ToolbarView(content=smoothscroll.enable(Gtk.ScrolledWindow(child=listbox, propagate_natural_height=True, max_content_height=480,
+                                                                              hscrollbar_policy=Gtk.PolicyType.NEVER)))
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+        dialog.present(self)
+        return dialog
+
     def on_note_context(self, _list, note_id, widget, x, y):
         note = self.sync.get(note_id)
         if note is None:
@@ -1553,10 +2075,16 @@ class LiNotesWindow(Adw.ApplicationWindow):
             menu.append(_("Endgültig löschen"), "win.delete-note")
         else:
             menu.append(_("In eigenem Fenster öffnen"), "win.note-window")
-            menu.append(_("Lösen") if note["data"].get("pinned") else _("Anheften"), "win.pin-note")
+            menu.append(_("Nicht mehr anheften") if note["data"].get("pinned") else _("Anheften"), "win.pin-note")
             menu.append(_("Teilen …"), "win.share-note")
             menu.append(_("Verschieben nach …"), "win.move-note")
             menu.append(_("Duplizieren"), "win.duplicate-note")
+            menu.append(_("Alternative Titel …"), "win.note-aliases")
+            menu.append(_("Lesezeichen entfernen") if marks.has(self.sync.marks(), marks.note(note_id)) else _("Lesezeichen setzen"), "win.mark-note")
+            if self.headings_to_mark():
+                menu.append(_("Überschrift merken …"), "win.mark-heading")
+            if self.pro_features() and self.note_pane.editor.outline():
+                menu.append(_("Gliederung …"), "win.outline")
             menu.append(_("Aus dem Archiv holen") if model.archived(note) else _("Archivieren"), "win.archive-note")
             menu.append(_("Nicht mehr als Vorlage") if note["data"].get("template") else _("Als Vorlage verwenden"), "win.template-note")
             menu.append(_("Als PDF exportieren …"), "win.export-note")
@@ -1593,6 +2121,10 @@ class LiNotesWindow(Adw.ApplicationWindow):
     def vault_object(self):
         return self.sync.get(f"vault-{self.sync.user_id}")
 
+    def open_locked(self, data):
+        """What is in a locked note, also one that still has the key of an earlier password. Raises when it cannot be opened."""
+        return vault.open_any(self.vault_key, data["enc"], (self.vault_object() or {}).get("data"))["body"]
+
     def touch_vault(self):
         if self.vault_key is not None:
             self.vault_used = time.time()
@@ -1602,6 +2134,10 @@ class LiNotesWindow(Adw.ApplicationWindow):
             self.lock_all()
         return True
 
+    def is_locked_note(self, note_id):
+        note = self.sync.get(note_id) if note_id else None
+        return note is not None and bool(note["data"].get("enc"))
+
     def lock_all(self):
         if self.vault_key is None:
             return
@@ -1610,6 +2146,12 @@ class LiNotesWindow(Adw.ApplicationWindow):
             if window.locked:
                 window.close()
         self.vault_key = None
+        # Nothing of a locked note stays readable (card 3f968267); what is shown elsewhere is decrypted again when needed.
+        for look in [look for look in self.looks if look.locked]:
+            look.force_close()
+        if self.is_locked_note(self.current_note):
+            self.note_pane.editor.player.stop()
+        self.sync.files.forget_shown(opened=False)
         note = self.sync.get(self.current_note) if self.current_note else None
         if note is not None and note["data"].get("enc"):
             self.note_pane.show_locked(note["id"])
@@ -1639,7 +2181,10 @@ class LiNotesWindow(Adw.ApplicationWindow):
         def ask(wrong=False):
             def unlock(password, _hint):
                 def derive():
-                    return vault.unlock(existing["data"], password)
+                    now = self.vault_object() or existing
+                    key = vault.unlock(now["data"], password)
+                    self.sync.seal_anew(key)
+                    return key
 
                 def done(key, error):
                     if error is not None:
@@ -1687,7 +2232,11 @@ class LiNotesWindow(Adw.ApplicationWindow):
         if note["data"].get("enc"):
             def remove():
                 current = self.sync.get(note["id"])
-                body = vault.open_box(self.vault_key, current["data"]["enc"])["body"]
+                try:
+                    body = self.open_locked(current["data"])
+                except Exception:
+                    self.toast(_("Diese Notiz lässt sich nicht öffnen. Es wurde nichts geändert."))
+                    return
                 data = dict(current["data"])
                 data.pop("enc")
                 data.pop("title", None)
@@ -1711,6 +2260,8 @@ class LiNotesWindow(Adw.ApplicationWindow):
             data["title"] = model.blocks_title(body)
             data["modified"] = time.time()
             self.sync.put("note", data, current.get("share"), current["id"])
+            if (left := marks.locked(self.sync.marks(), current["id"])) != self.sync.marks():
+                self.sync.set_marks(left)
             self.toast(_("Notiz gesperrt"))
             # Locking hides the content right away (and every other open locked note).
             self.lock_all()
@@ -1726,25 +2277,34 @@ class LiNotesWindow(Adw.ApplicationWindow):
 
         def got_old(old, _hint):
             try:
-                old_key = vault.unlock(existing["data"], old)
+                vault.unlock(existing["data"], old)
             except vault.WrongPassword:
                 ask_old(wrong=True)
                 return
 
             def got_new(new, hint):
-                data, new_key = vault.create_vault(new, hint or "")
-                count = 0
-                for note in self.sync.objects("note"):
-                    if note["data"].get("enc") and note["owner"] == self.sync.user_id:
-                        content = vault.open_box(old_key, note["data"]["enc"])
-                        updated = dict(note["data"])
-                        updated["enc"] = vault.seal(new_key, content)
-                        self.sync.put("note", updated, note.get("share"), note["id"], notify=False)
-                        count += 1
-                self.sync.put("vault", data, None, existing["id"])
-                self.vault_key = new_key
-                self.touch_vault()
-                self.toast(_("Notizen-Passwort geändert, {count} Notizen neu verschlüsselt.", count=count))
+                self.changing_vault = True
+                run_async(lambda: self.sync.change_vault(old, new, hint), changed)
+
+            def changed(result, error):
+                self.changing_vault = False
+                if error is None:
+                    self.vault_key, count = result
+                    self.touch_vault()
+                    self.toast(ngettext("Notizen-Passwort geändert, {n} Notiz neu verschlüsselt.", "Notizen-Passwort geändert, {n} Notizen neu verschlüsselt.", count))
+                    return
+                if isinstance(error, vault.WrongPassword):       # changed on another device meanwhile
+                    ask_old(wrong=True)
+                    return
+                if isinstance(error, LockedDamaged):
+                    body = _("Das Notizen-Passwort wurde nicht geändert. Eine gesperrte Notiz ließ sich nicht öffnen: „{title}“.", title=model.note_title(error.note))
+                elif isinstance(error, ApiError):
+                    body = _("Das Notizen-Passwort wurde nicht geändert. Dafür braucht LiNotes eine Verbindung zum Server.")
+                else:
+                    body = error_text(error)
+                dialog = Adw.AlertDialog(heading=_("Notizen-Passwort ändern"), body=body)
+                dialog.add_response("ok", _("OK"))
+                dialog.present(self)
             ask_password(self, _("Neues Notizen-Passwort"), "", got_new, confirm=True, action=_("Ändern"))
 
         def ask_old(wrong=False):
@@ -1787,7 +2347,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         targets = [f for f in self.sync.objects("folder") if f["id"] not in blocked]
         targets.sort(key=lambda f: (bool(f.get("share")), model.folder_path(self.sync, f).lower()))
         choices = [(None, _("Oberste Ebene") if is_folder else _("Kein Ordner"))] + [
-            (f["id"], model.folder_path(self.sync, f) + (" (geteilt)" if f.get("share") else "")) for f in targets]
+            (f["id"], model.folder_label(self.sync, f)) for f in targets]
         current = model.folder_parent(self.sync, folder) if is_folder else (folder["data"].get("folder") or None)
         choices = [choice for choice in choices if choice[0] != current]
         dialog = Adw.AlertDialog(heading=_("„{name}“ verschieben nach", name=folder['data'].get('name', 'Ordner')),
@@ -1861,8 +2421,8 @@ class LiNotesWindow(Adw.ApplicationWindow):
         if plan is None:
             return
         from . import report
-        name = plan["data"].get("name") or _("Plan")
-        dialog = Gtk.FileDialog(title=_("Plan als PDF speichern"), initial_name=f"{name}.pdf")
+        name = re.sub(r'[/\\:*?"<>|]', "_", plan["data"].get("name") or _("Plan"))[:80]
+        dialog = Gtk.FileDialog(title=_("Plan als PDF sichern"), initial_name=f"{name}.pdf")
 
         def chosen(dialog, result):
             try:
@@ -1874,7 +2434,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             except Exception as error:
                 self.toast(_("PDF nicht möglich: {error}", error=error))
                 return
-            self.toast(_("Plan als PDF gespeichert"))
+            self.toast(_("Plan als PDF gesichert"))
             Gtk.FileLauncher.new(file).launch(self, None, None)
         dialog.save(self, None, chosen)
 
@@ -1890,6 +2450,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             menu.append(_("Neuer Unterordner …"), "win.new-subfolder")
             menu.append(_("Neue Liste hier …"), "win.new-list-here")
             menu.append(_("Neues Board hier …"), "win.new-board-here")
+            menu.append(_("Tagesnotizen hier ablegen") + (" ✓" if self.day_folder() and self.day_folder()["id"] == object_id else ""), "win.days-here")
         if kind in ("folder", "list", "board", "plan"):
             menu.append(_("Verschieben nach …"), "win.move-object")
         if kind in ("list", "board", "plan"):
@@ -1914,7 +2475,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         if board is None:
             return
         from . import report
-        name = board["data"].get("name", "Board")
+        name = re.sub(r'[/\\:*?"<>|]', "_", board["data"].get("name", "Board"))[:80]
         dialog = Gtk.FileDialog(title=_("Bericht exportieren"))
         dialog.set_initial_name(f"{name} – Stand {time.strftime('%Y-%m-%d')}.pdf")
         filters = Gio.ListStore.new(Gtk.FileFilter)
@@ -1935,7 +2496,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             else:
                 path = path if path.lower().endswith(".pdf") else path + ".pdf"
                 report.write_pdf(data, path)
-            self.toast(_("Bericht gespeichert: {name}", name=Path(path).name))
+            self.toast(_("Bericht gesichert: {name}", name=Path(path).name))
         dialog.save(self, None, chosen)
 
     def toggle_dev(self):
@@ -1950,7 +2511,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
         self.refresh_all()
 
     def comment_colors(self):
-        """Team colours for the comment heads of a development project's cards (way C, Olaf 07.10.)."""
+        """Team colours for the comment heads of a development project's cards (way C)."""
         board = self.sync.get(getattr(self, "menu_target", ""))
         if board is not None and board["kind"] == "board":
             from .kanban import CommentColorsDialog
@@ -1967,40 +2528,11 @@ class LiNotesWindow(Adw.ApplicationWindow):
         obj = self.sync.get(getattr(self, "menu_target", ""))
         if obj is None:
             return
-        kind = obj["kind"]
-        name = obj["data"].get("name", "")
-        if obj["space"] == "shared" and obj["owner"] != self.sync.user_id:
-            body = _("„{name}“ gehört allen – es wird auch für die anderen gelöscht.", name=name)
-        else:
-            body = _("„{name}“ und alles darin wird gelöscht.", name=name)
-            if kind == "folder":
-                body = (_("„{name}“, seine Unterordner und ihre Notizen werden gelöscht (Notizen landen in „Zuletzt gelöscht“). Listen und Boards darin bleiben erhalten – ohne Ordner.", name=name))
 
-        def remove():
-            if kind == "folder":
-                # The folder, its subfolders and all their notes (notes go to "Zuletzt gelöscht").
-                doomed = model.folder_descendants(self.sync, obj["id"]) | {obj["id"]}
-                for note in self.sync.objects("note"):
-                    if note["data"].get("folder") in doomed:
-                        self.sync.update(note["id"], notify=False, trashed=time.time())
-                for folder_id in doomed - {obj["id"]}:
-                    self.sync.delete(folder_id, notify=False)
-                # Lists and boards have no trash: they stay, just without a folder.
-                for item in self.sync.objects("list") + self.sync.objects("board"):
-                    if item["data"].get("folder") in doomed:
-                        self.sync.update(item["id"], notify=False, folder=None)
-            elif kind == "list":
-                for item in self.sync.objects("item"):
-                    if item["data"].get("list") == obj["id"]:
-                        self.sync.delete(item["id"], notify=False)
-            elif kind == "board":
-                for child in self.sync.objects("card") + self.sync.objects("column"):
-                    if child["data"].get("board") == obj["id"]:
-                        self.sync.delete(child["id"], notify=False)
-            self.sync.delete(obj["id"])
+        def gone():
             self.current_key = "all"
             self.refresh_all()
-        confirm(self, _("Löschen?"), body, _("Löschen"), remove)
+        deleting.ask_delete(self, self.sync, obj, gone)
 
     # ========================================================
     # SYNC EVENTS
@@ -2010,6 +2542,9 @@ class LiNotesWindow(Adw.ApplicationWindow):
         if self.pages.get_visible_child_name() != "main":
             return
         self.notify_mentions(ids)
+        self.update_rejected()
+        if f"vault-{self.sync.user_id}" in ids:
+            self.lock_outdated()
         for window in list(self.note_windows):
             window.on_sync_changed(ids)
         order = self.sync.settings().get("note_sort", "modified")
@@ -2024,11 +2559,14 @@ class LiNotesWindow(Adw.ApplicationWindow):
             else:
                 self.plan_view.refresh()
         elif visible == "list":
-            self.list_view.refresh()
+            if self.list_view.affected(ids):
+                self.list_view.refresh()
         elif visible == "board":
-            self.board_view.refresh()
+            if self.board_view.affected(ids):
+                self.board_view.refresh()
         else:
             self.show_notes()
+            self.note_pane.linked_from.refresh()
             # A note open here was changed on another device: reload it
             # unless there are local edits that have not been saved yet.
             if self.current_note in ids and self.note_pane.editor.edit_source is None:
@@ -2045,7 +2583,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
                         lines = model.changed_lines(model.block_lines(before), model.block_lines(self.editing_blocks))
                         if lines:
                             self.note_pane.show_changes(lines, self.sync.user_name(note["updated_by"]), model.modified(note))
-                    activity.remember(note, self.editing_blocks)
+                    activity.remember(note, self.editing_blocks, self.sync.seen_key())
         self.update_note_actions()
 
     # ========================================================
@@ -2055,6 +2593,15 @@ class LiNotesWindow(Adw.ApplicationWindow):
     def install_actions(self):
         actions = {
             "new-note": self.new_note,
+            "today": self.open_today,
+            "note-aliases": self.ask_aliases,
+            "outline": self.show_outline,
+            "mark-note": lambda: self.toggle_mark(marks.note(self.current_note)),
+            "mark-heading": self.ask_mark_heading,
+            "mark-up": lambda: self.move_mark(-1),
+            "mark-down": lambda: self.move_mark(1),
+            "mark-remove": lambda: self.toggle_mark(self.menu_mark),
+            "days-here": self.keep_days_here,
             "delete-note": self.delete_note,
             "restore-note": self.restore_current,
             "pin-note": self.toggle_pin,
@@ -2069,6 +2616,7 @@ class LiNotesWindow(Adw.ApplicationWindow):
             "lock-all": self.lock_all,
             "insert-photo": self.insert_photo,
             "insert-table": self.insert_table,
+            "checklist": lambda: self.paragraph("check"),
             "attach-file": self.attach_file,
             "record-audio": self.record_audio,
             "new-folder": self.new_folder,
@@ -2214,6 +2762,9 @@ class LiNotesWindow(Adw.ApplicationWindow):
             return True
         if key == Gdk.KEY_n:
             self.new_note()
+            return True
+        if key == Gdk.KEY_t and not shift:
+            self.open_today()
             return True
         if key == Gdk.KEY_d and not shift:
             self.duplicate()

@@ -6,7 +6,6 @@ Needs a test server and the desktop keyring:
 """
 
 import os
-import shutil
 import sys
 import time
 
@@ -20,7 +19,7 @@ from linotes.api import Api
 def test_local_then_connect():
     server, invite = os.environ["LINOTES_TEST_SERVER"], os.environ["LINOTES_TEST_INVITE"]
     engine = S.SyncEngine()
-    engine.start_local("Olaf")
+    engine.start_local("Otto")
     assert engine.is_local and engine.user_id == S.LOCAL_USER
     model.ensure_defaults(engine)
     picture = engine.upload_file(b"\x01\x02\x03", None)
@@ -42,7 +41,7 @@ def test_local_then_connect():
     assert moved["data"]["folder"] == f"notes-{uid}"
     reference = moved["data"]["body"][1]["f"]
     assert not reference.startswith("local:")
-    shutil.rmtree(S.CACHE_DIR / "files", ignore_errors=True)
+    again.files.forget_all()
     assert again.fetch_file(reference).read_bytes() == b"\x01\x02\x03"
     item = again.objects("item")[0]
     assert item["data"]["list"] == f"list-{uid}" and item["data"]["by"] == uid

@@ -17,6 +17,9 @@ from pathlib import Path
 
 KINDS = {"folder", "note", "list", "item", "board", "column", "card", "plan", "share", "settings", "contacts", "vault"}
 CONFLICT_KINDS = {"note"}
+# Newer apps send "strict" and combine both versions themselves; then a change of one's own from another device counts
+# too (card bb77f3d7). Older apps would turn a card into a note, so for them everything stays as it was.
+STRICT_KINDS = {"note", "card", "item", "column", "list", "board", "folder", "plan", "settings", "contacts"}
 CHANNEL_LIFETIME = 10 * 60
 SCHEMA_VERSION = "2"
 
@@ -100,6 +103,13 @@ CREATE TABLE IF NOT EXISTS departures (
     version INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS departures_version ON departures(version);
+-- Every start of the server, with the version it found. A backup put back lacks the starts after it: that is how a device that knows
+-- more than the server can tell, even when the version numbers have caught up again (card e7b89296).
+CREATE TABLE IF NOT EXISTS epochs (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL,
+    version INTEGER NOT NULL
+);
 """
 
 
@@ -279,6 +289,21 @@ class Store:
 
     # --- objects ------------------------------------------------
 
+    def begin_epoch(self):
+        with self.write_lock, self.connect() as db:
+            self.epoch = secrets.token_hex(8)
+            db.execute("INSERT INTO epochs(id, version) VALUES (?, ?)", (self.epoch, self.current_version()))
+
+    def fork(self, known, seen):
+        """A device knows these starts of the server (the latest last) and has seen version [seen]. None: all of that is in this database.
+        Otherwise an older backup was put back: the last version both have in common, 0 if that cannot be told."""
+        rows = self.connect().execute("SELECT id, version FROM epochs ORDER BY n").fetchall()
+        shared = max((index for index, row in enumerate(rows) if row["id"] in known), default=None)
+        if shared is None:
+            return 0 if known or seen > self.current_version() else None
+        common = rows[shared + 1]["version"] if shared + 1 < len(rows) else self.current_version()
+        return common if seen > common else None
+
     def current_version(self):
         return int(self.connect().execute("SELECT value FROM meta WHERE key = 'version'").fetchone()[0])
 
@@ -379,9 +404,11 @@ class Store:
                 return {"id": object_id, "status": "forbidden"}
 
         base = change.get("base")
-        if (kind in CONFLICT_KINDS and not deleted and not row["deleted"] and base is not None
-                and int(base) < row["version"] and row["updated_by"] != user_id):
-            # The client keeps its version as a copy (it re-encrypts it).
+        strict = change.get("strict") is True and kind in STRICT_KINDS
+        # Deleting something that was written on meanwhile would drop the new text (card e83048c3). Older apps know no answer to that.
+        checked = strict or kind in CONFLICT_KINDS and row["updated_by"] != user_id and not deleted
+        if checked and not row["deleted"] and base is not None and int(base) < row["version"]:
+            # The client combines both versions, or keeps its own as a copy (it re-encrypts it).
             return {"id": object_id, "status": "conflict", "version": row["version"]}
 
         db.execute(

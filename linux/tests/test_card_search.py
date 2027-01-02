@@ -7,11 +7,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from linotes import model  # noqa: E402
 
 CARD = {"id": "65a4dd44c0ffee0123456789abcdef01", "data": {
-    "title": "Suche in Aufgaben (Lupe)", "notes": "Olaf: Karte xyz123abc987 finden",
+    "title": "Suche in Aufgaben (Lupe)", "notes": "Otto: Karte xyz123abc987 finden",
     "impact": "Board-Ansicht", "verification": "Screenshots", "version": "2.3.0",
     "commits": [{"h": "e4afa02", "m": "Pläne (Android)"}], "files": [{"n": "Skizze.png"}],
     "evidence": [{"n": "Prüfprotokoll.pdf"}], "assignee": 3}}
-NAMES = {3: "Claude"}.get
+NAMES = {3: "Carola"}.get
 
 
 def main():
@@ -20,7 +20,7 @@ def main():
     assert found("65a4dd44") and found("65A4DD") and found("c0ffee")           # id, short or any part
     assert found("lupe") and found("XYZ123ABC987") and found("board-ansicht")  # title, notes, fields
     assert found("2.3.0") and found("e4afa02") and found("pläne")              # version, commits
-    assert found("skizze") and found("prüfprotokoll") and found("claude")      # files, evidence, person
+    assert found("skizze") and found("prüfprotokoll") and found("carola")      # files, evidence, person
     assert found("suche lupe") and not found("suche erika")                     # all words
     assert not found("65a4dd45")
     assert model.card_matches({"id": "x", "data": {}}, "x") and not model.card_matches({"id": "x", "data": {}}, "y")

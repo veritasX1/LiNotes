@@ -9,6 +9,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from . import recording
 from .sync import SyncEngine
 from .window import LiNotesWindow
 from .i18n import _
@@ -21,9 +22,10 @@ class LiNotesApplication(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.sync = None
-        self.start_with_new_note = False
+        self.start_with_new_note = self.start_with_today = False
         # Quick note from anywhere: "linotes --neue-notiz" (dock menu, own keyboard shortcut).
         self.add_main_option("neue-notiz", ord("n"), GLib.OptionFlags.NONE, GLib.OptionArg.NONE, _("Neue Notiz anlegen"), None)
+        self.add_main_option("heute", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE, _("Tagesnotiz"), None)
 
     def do_handle_local_options(self, options):
         if options.contains("neue-notiz"):
@@ -33,6 +35,12 @@ class LiNotesApplication(Adw.Application):
                 self.activate_action("new-note", None)
                 return 0
             self.start_with_new_note = True
+        if options.contains("heute"):
+            self.register(None)
+            if self.get_is_remote():
+                self.activate_action("today", None)
+                return 0
+            self.start_with_today = True
         return -1
 
     def do_startup(self):
@@ -44,9 +52,15 @@ class LiNotesApplication(Adw.Application):
         Gtk.Window.set_default_icon_name(APP_ID)
         css = Gtk.CssProvider()
         css.load_from_path(str(Path(__file__).with_name("style.css")))
+        # GTK does not tell a provider of our own about light and dark: "@media (prefers-color-scheme: dark)" never applied (079d2369).
+        if css.find_property("prefers-color-scheme"):
+            styles = Adw.StyleManager.get_default()
+            follow = lambda *_: css.set_property("prefers-color-scheme", Gtk.InterfaceColorScheme.DARK if styles.get_dark() else Gtk.InterfaceColorScheme.LIGHT)          # noqa: E731
+            styles.connect("notify::dark", follow)
+            follow()
         Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-        for name, callback in (("quit", self.quit_app), ("about", self.about), ("new-note", self.new_note)):
+        for name, callback in (("quit", self.quit_app), ("about", self.about), ("new-note", self.new_note), ("today", self.open_today)):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", lambda _a, _p, function=callback: function())
             self.add_action(action)
@@ -63,11 +77,16 @@ class LiNotesApplication(Adw.Application):
     def do_activate(self):
         if self.sync is None:
             self.sync = SyncEngine()
+            recording.clean_up()
+            self.sync.files.forget_shown()
         window = self.get_active_window() or LiNotesWindow(self, self.sync)
         window.present()
         if self.start_with_new_note:
             self.start_with_new_note = False
             GLib.idle_add(lambda: (self.new_note(), False)[1])
+        if self.start_with_today:
+            self.start_with_today = False
+            GLib.idle_add(lambda: (self.open_today(), False)[1])
 
     def open_note(self, note_id):
         if self.sync is None:
@@ -88,6 +107,14 @@ class LiNotesApplication(Adw.Application):
         if window.pages.get_visible_child_name() == "main":
             window.new_note()
 
+    def open_today(self):
+        if self.sync is None:
+            self.activate()
+        window = next((w for w in self.get_windows() if isinstance(w, LiNotesWindow)), None) or LiNotesWindow(self, self.sync)
+        window.present()
+        if window.pages.get_visible_child_name() == "main":
+            window.open_today()
+
     def quit_app(self):
         for window in self.get_windows():
             window.close()
@@ -97,17 +124,14 @@ class LiNotesApplication(Adw.Application):
             for window in self.get_windows():
                 if hasattr(window, "note_pane"):
                     window.note_pane.editor.flush()
-            try:
-                if self.sync.signed_in:
-                    self.sync.push_once()
-            except Exception:
-                pass
-            self.sync.save()
+            self.sync.save_or_tell()
+            self.sync.send_last()
+            self.sync.files.forget_shown()
         Adw.Application.do_shutdown(self)
 
     def about(self):
         dialog = Adw.AboutDialog(
-            application_name="LiNotes", application_icon=APP_ID, version="2.3.0",
+            application_name="LiNotes", application_icon=APP_ID, version="2.4",
             developer_name="LiSoftware",
             comments=_("Notizen, Listen, Aufgaben und Pläne – auf deinem eigenen Server.\nEntwickelt in Schleswig-Holstein."),
             copyright="© 2026 LiSoftware", license_type=Gtk.License.GPL_3_0,

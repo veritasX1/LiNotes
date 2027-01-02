@@ -44,7 +44,7 @@ class EvidenceTest {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", sha256("abc".toByteArray()))
 
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         val board = sync.put("board", JSONObject().put("name", "Spurhalteassistent").put("order", 1).put("dev", true)).id
         val column = sync.put("column", JSONObject().put("board", board).put("name", "Verifikation").put("order", 1)).id
@@ -61,7 +61,7 @@ class EvidenceTest {
 
         val items = cardEvidence(sync.get(card)!!.data)
         assertEquals(listOf("HIL-Protokoll.txt", "SIL-Ergebnis.png"), items.map { it.optString("n") })
-        assertTrue(evidenceDetails(sync, items[0]).contains("Olaf") && evidenceDetails(sync, items[0]).contains("SHA-256 ${sha256(protocol).take(12)}"))
+        assertTrue(evidenceDetails(sync, items[0]).contains("Otto") && evidenceDetails(sync, items[0]).contains("SHA-256 ${sha256(protocol).take(12)}"))
 
         val data = Report.build(sync, board)
         val records = data.rows.single().evidence
@@ -70,7 +70,7 @@ class EvidenceTest {
         assertEquals(items[1].optString("f"), records[1].image)
         // Pictures are fetched only while the PDF is written (off the main thread). Robolectric has no
         // working PdfDocument, so the PDF itself is checked on the phone.
-        assertEquals(sync.fetchFile(records[1].image!!, records[1].share).readBytes().size, image.size)
+        assertEquals(sync.fetchFile(records[1].image!!, records[1].share).size, image.size)
 
         val state = AppState(sync).apply { signedIn = true }
         var sheet by androidx.compose.runtime.mutableStateOf(false)

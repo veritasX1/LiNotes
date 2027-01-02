@@ -27,6 +27,16 @@ auf deinem eigenen Server oder ganz ohne. So einfach wie Apples Notizen, aber di
 | `homepage/` | Website |
 | `tools/` | Hilfswerkzeuge (Kommandozeilen-Client, Screenshot-Skript) |
 
+## Ubuntu installieren
+
+LiNotes nutzt diese Pakete aus Ubuntu:
+
+```
+sudo apt install python3-gi python3-gi-cairo python3-cairo python3-cryptography gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-secret-1 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good poppler-utils gtk-update-icon-cache
+```
+
+Danach `linux/install.sh` starten. Das Skript legt alles im eigenen Ordner des Nutzers an und installiert keine Pakete.
+
 ## Tests
 
 ```sh

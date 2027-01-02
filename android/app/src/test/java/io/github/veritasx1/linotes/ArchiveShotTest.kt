@@ -33,7 +33,7 @@ class ArchiveShotTest {
     @Test
     fun archive() {
         val sync = SyncEngine(ApplicationProvider.getApplicationContext())
-        sync.startLocal("Olaf")
+        sync.startLocal("Otto")
         Model.ensureDefaults(sync)
         fun note(title: String) = sync.put("note", JSONObject().put("folder", Model.privateFolder(sync.userId)).put("created", Model.now()).put("modified", Model.now())
             .put("body", JSONArray().put(JSONObject().put("t", "title").put("x", title))))

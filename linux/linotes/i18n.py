@@ -96,7 +96,7 @@ def plural_category(n, lang=None):
     return "one" if n == 1 else "other"
 
 
-def _(text, **values):
+def _(text, /, **values):
     """Translate a German text; values fill {placeholders}."""
     translated = _load().get(text, text)
     if isinstance(translated, dict):
@@ -120,6 +120,22 @@ def ngettext(singular, plural, n, **values):
         return text.format(n=n, **values)
     except (KeyError, IndexError, ValueError):
         return (singular if n == 1 else plural).format(n=n, **values)
+
+
+def one_decimal(value):
+    """17.7 in English, 17,7 in German and French (14beb135)."""
+    text = f"{value:.1f}"
+    return text if language() == "en" else text.replace(".", ",")
+
+
+def file_size(size, exact=False):
+    """A size as people read it. [exact]: with one decimal from KB on, else only from MB on."""
+    if size < 1024:
+        return f"{size:.0f} {_('Bytes')}"
+    for unit in ("KB", "MB", "GB"):
+        size /= 1024
+        if size < 1024 or unit == "GB" or unit == "MB" and not exact:
+            return f"{one_decimal(size) if exact or unit == 'MB' else f'{size:.0f}'} {unit}"
 
 
 def N_(text):

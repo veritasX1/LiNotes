@@ -1,6 +1,8 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.i18n.trn
+import io.github.veritasx1.linotes.logged
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -25,16 +27,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,22 +62,24 @@ import org.json.JSONObject
 fun FoldersScreen(state: AppState, revision: Long) {
     val colors = palette
     val sync = state.sync
-    var query by remember { mutableStateOf("") }
-    var newFolder by remember { mutableStateOf(false) }
-    var folderMenu by remember { mutableStateOf<SyncObject?>(null) }
-    var rename by remember { mutableStateOf<SyncObject?>(null) }
-    var newSubfolder by remember { mutableStateOf<SyncObject?>(null) }
-    var movingFolder by remember { mutableStateOf<SyncObject?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var newFolder by rememberSaveable { mutableStateOf(false) }
+    var folderMenu by rememberObject(sync)
+    var rename by rememberObject(sync)
+    var newSubfolder by rememberObject(sync)
+    var movingFolder by rememberObject(sync)
     var keyfileHint by remember { mutableStateOf(sync.keyfileHintDue()) }
     var keyfile by remember { mutableStateOf(false) }
-    var newHere by remember { mutableStateOf<Pair<SyncObject, String>?>(null) }
+    var newHere by rememberObjectAnd(sync)
 
+    var markMenu by remember { mutableStateOf<JSONObject?>(null) }
+    val marks = remember(revision) { marksSeen(sync) }
     val notes = remember(revision) { sync.all("note") }
     val kept = notes.filter { !it.data.has("trashed") }
     val live = kept.filter { !Model.archived(it) }
     val archivedNotes = kept.filter { Model.archived(it) }
     val folders = remember(revision) { sync.all("folder").sortedWith(compareBy({ it.data.optDouble("order", 0.0) }, { it.data.optString("name").lowercase() })) }
-    val tags = live.flatMap { Model.tags(it) }.groupingBy { it }.eachCount().toSortedMap()
+    val tags = remember(revision) { Model.tagTree(live.flatMap { Model.tags(it) }.toSet()) }
     fun count(predicate: (SyncObject) -> Boolean) = live.count(predicate)
 
     LargeTitleScreen(
@@ -107,24 +109,27 @@ fun FoldersScreen(state: AppState, revision: Long) {
         }
         if (query.isNotBlank()) {
             // The search also finds what is in the archive (marked "im Archiv").
-            val hits = kept.filter { Model.text(it).contains(query, true) || Model.title(it).contains(query, true) }
-            section("hits", header = tr("{size} Treffer", "size" to hits.size)) {
+            val hits = kept.filter { Model.noteMatches(it, query) }
+            item(key = "mark-search") { MarkSearch(state, query, "all", revision) }
+            section("hits", header = trn("{n} Treffer", "{n} Treffer", hits.size)) {
                 hits.sortedByDescending { Model.modified(it) }.forEachIndexed { index, note ->
                     NoteRow(state, note, index < hits.lastIndex) { state.push(Route.Editor(note.id)) }
                 }
             }
             return@LargeTitleScreen
         }
+        marksSection(state, marks) { markMenu = it }
         // Drag a folder onto the heading to take it to the top level.
         section("mine", header = tr("Meine Notizen"), headerDrop = Pair({ it.startsWith("folder:") }, { dropOnFolder(state, it, null) })) {
+            GroupRow(tr("Heute"), Glyph.Calendar, detail = io.github.veritasx1.linotes.data.Dates.withWeekday(java.time.LocalDate.now())) { openToday(state) }
             GroupRow(tr("Alle Notizen"), Glyph.Notes, detail = "${live.size}") { state.push(Route.NoteList("all")) }
             folderTree(sync, folders.filter { it.share == null }).forEach { (folder, depth) ->
-                GroupRow(folder.data.optString("name", tr("Ordner")), Glyph.Folder, detail = "${count { it.data.optString("folder") == folder.id }}",
+                GroupRow(folder.data.optString("name", trn("Ordner", "Ordner", 1)), Glyph.Folder, detail = "${count { it.data.optString("folder") == folder.id }}",
                     indent = (20 * depth).dp, dragPayload = "folder:${folder.id}",
                     modifier = Modifier.dropZone({ acceptsOnFolder(it, folder.id) }) { dropOnFolder(state, it, folder.id) },
                     onLongClick = { folderMenu = folder }) { state.push(Route.NoteList("folder:${folder.id}")) }
             }
-            GroupRow(tr("Gesperrt"), Glyph.Lock, detail = "${count { it.data.has("enc") }}") { state.push(Route.NoteList("locked")) }
+            GroupRow(tr("Gesperrt"), Glyph.Lock, detail = "${count { Model.isLocked(it) }}") { state.push(Route.NoteList("locked")) }
             if (archivedNotes.isNotEmpty()) GroupRow(tr("Archiv"), Glyph.Archive, detail = "${archivedNotes.size}") { state.push(Route.NoteList("archive")) }
             GroupRow(tr("Zuletzt gelöscht"), Glyph.Trash, detail = "${notes.count { it.data.has("trashed") }}", divider = false) {
                 state.push(Route.NoteList("trash"))
@@ -138,7 +143,7 @@ fun FoldersScreen(state: AppState, revision: Long) {
             }
             val sharedTree = folderTree(sync, shared)
             sharedTree.forEachIndexed { index, (folder, depth) ->
-                GroupRow(folder.data.optString("name", tr("Ordner")), if (depth == 0) Glyph.FolderShared else Glyph.Folder,
+                GroupRow(folder.data.optString("name", trn("Ordner", "Ordner", 1)), if (depth == 0) Glyph.FolderShared else Glyph.Folder,
                     detail = "${count { it.data.optString("folder") == folder.id }}", indent = (20 * depth).dp,
                     dragPayload = "folder:${folder.id}",
                     modifier = Modifier.dropZone({ acceptsOnFolder(it, folder.id) }) { dropOnFolder(state, it, folder.id) },
@@ -152,10 +157,14 @@ fun FoldersScreen(state: AppState, revision: Long) {
                 Column(Modifier.padding(horizontal = 16.dp).padding(top = 18.dp)) {
                     Text(tr("Tags"), style = Type.title3.copy(fontWeight = FontWeight.Bold), color = colors.label, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        tags.forEach { (tag, _) ->
-                            Text("#$tag", style = Type.subheadline, color = colors.label,
-                                modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(colors.surface)
-                                    .clickable { state.push(Route.NoteList("tag:$tag")) }.padding(horizontal = 12.dp, vertical = 6.dp))
+                        tags.filter { it.second.isEmpty() }.forEach { (tag, _) -> TagChip("#$tag", tag, state) }
+                    }
+                    // tags with levels: one row each, what is below it follows its parent
+                    tags.filter { it.second.isNotEmpty() }.forEach { (top, below) ->
+                        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TagChip("#$top", top, state)
+                            Box(Modifier.align(Alignment.CenterVertically)) { GlyphIcon(Glyph.Chevron, colors.tertiary, 12.dp) }
+                            below.forEach { TagChip(it.substringAfter("/"), it, state) }
                         }
                     }
                 }
@@ -163,6 +172,7 @@ fun FoldersScreen(state: AppState, revision: Long) {
         }
     }
 
+    markMenu?.let { mark -> MarkMenu(state, mark) { markMenu = null } }
     if (newFolder) {
         FolderDialog(onDismiss = { newFolder = false }) { name, isShared ->
             sync.put("folder", JSONObject().put("name", name).put("order", Model.now()))
@@ -182,15 +192,9 @@ fun FoldersScreen(state: AppState, revision: Long) {
             add(SheetAction(tr("Neue Liste hier …")) { newHere = folder to "list" })
             add(SheetAction(tr("Neues Board hier …")) { newHere = folder to "board" })
             add(SheetAction(tr("Verschieben nach …")) { movingFolder = folder })
-            if (!protected) add(SheetAction(tr("Ordner löschen"), destructive = true) {
-                // The folder, its subfolders and all their notes (notes go to "Zuletzt gelöscht").
-                val doomed = folderDescendants(sync, folder.id) + folder.id
-                for (note in sync.all("note")) if (note.data.optString("folder") in doomed) sync.update(note.id) { it.put("trashed", Model.now()) }
-                (doomed - folder.id).forEach { sync.delete(it) }
-                // Lists and boards have no trash: they stay, just without a folder.
-                for (item in sync.all("list") + sync.all("board")) if (item.data.optString("folder") in doomed) sync.update(item.id) { it.remove("folder") }
-                sync.delete(folder.id)
-            })
+            val forDays = (sync.dayFolder?.takeIf { sync.get(it) != null } ?: Model.privateFolder(sync.userId)) == folder.id
+            add(SheetAction(tr("Tagesnotizen hier ablegen") + if (forDays) " ✓" else "") { sync.dayFolder = folder.id.takeIf { !protected } })
+            if (!protected) add(SheetAction(tr("Ordner löschen …"), destructive = true) { state.askDelete(folder) })
         }) { folderMenu = null }
     }
     rename?.let { folder ->
@@ -221,13 +225,32 @@ fun newNote(state: AppState, folderKey: String?) {
     state.push(Route.Editor(note.id))
 }
 
+/** The note for today: opens it, or makes it in the folder chosen for it (34ea608b). */
+fun openToday(state: AppState, today: java.time.LocalDate = java.time.LocalDate.now()) {
+    val sync = state.sync
+    val folder = sync.dayFolder?.let { sync.get(it) } ?: sync.get(Model.privateFolder(sync.userId))
+    val note = Model.dayNote(sync.all("note"), today, sync.userId) ?: run {
+        val diary = Model.BUILTIN_TEMPLATES.first { it.first == "tagebuch" }.third
+        val now = Model.now()
+        sync.put("note", JSONObject().put("folder", folder?.id).put("day", today.toString()).put("created", now).put("modified", now)
+            .put("body", org.json.JSONArray(Model.fillTemplate(diary, today.atTime(java.time.LocalTime.now())))), folder?.share,
+            // the one of that id was deleted or lies in the trash: a new one of its own
+            Model.dayId(today, sync.userId).takeUnless { sync.exists(it) })
+    }
+    state.push(Route.Editor(note.id))
+}
+
 /** A new note from a template, with {{Datum}}, {{Uhrzeit}}, {{Wochentag}} filled in. Pictures and files of a
  *  template from another place are re-encrypted for the new note's folder (in the background). */
 fun newNoteFromTemplate(state: AppState, folderKey: String?, blocks: List<JSONObject>, source: SyncObject?) {
     val sync = state.sync
     val folder = folderKey?.removePrefix("folder:")?.let { sync.get(it) } ?: sync.get(Model.privateFolder(sync.userId))
-    val body = org.json.JSONArray(Model.fillTemplate(blocks, java.time.LocalDateTime.now()))
     sync.launch {
+        // Of an own template perhaps only the title is here (fcd46610).
+        val from = if (source?.evicted == true) try {
+            Model.blocks(sync.complete(source)).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+        } catch (error: Exception) { state.toastLater(errorText(error)); return@launch } else blocks
+        val body = org.json.JSONArray(Model.fillTemplate(from, java.time.LocalDateTime.now()))
         val data = JSONObject().put("body", body)
         val content = if (source != null && source.share != folder?.share)
             sync.rekeyFiles(SyncObject(source.id, "note", source.share, source.owner, data, false, 0, 0.0, 0), folder?.share) else data
@@ -242,26 +265,34 @@ fun newNoteFromTemplate(state: AppState, folderKey: String?, blocks: List<JSONOb
 @Composable
 fun TemplateSheet(state: AppState, folderKey: String?, onDone: () -> Unit) {
     val sync = state.sync
-    val own = sync.all("note").filter { it.data.optBoolean("template") && !it.data.has("trashed") && !it.data.has("enc") }
+    val own = sync.all("note").filter { it.data.optBoolean("template") && !it.data.has("trashed") && !Model.isLocked(it) }
         .sortedBy { Model.title(it).lowercase() }
     ActionSheet(tr("Neue Notiz aus Vorlage"), own.map { note ->
         SheetAction(Model.title(note).ifEmpty { tr("Vorlage") }) { newNoteFromTemplate(state, folderKey, Model.blocks(note).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }, note) }
     } + Model.BUILTIN_TEMPLATES.map { (_, name, blocks) ->
         SheetAction(name) { newNoteFromTemplate(state, folderKey, blocks, null) }
-    }, onDone)
+    }, onDismiss = onDone)
 }
 
 fun templateAction(state: AppState, note: SyncObject): SheetAction {
     val template = note.data.optBoolean("template")
     return SheetAction(if (template) tr("Nicht mehr als Vorlage") else tr("Als Vorlage verwenden")) {
-        state.sync.update(note.id) { if (template) it.remove("template") else it.put("template", true) }
-        state.toastLater(if (template) tr("Keine Vorlage mehr") else tr("Als Vorlage gemerkt – „…“ → „Neue Notiz aus Vorlage“"))
+        state.change(note.id, if (template) tr("Keine Vorlage mehr") else tr("Als Vorlage gemerkt – „…“ → „Neue Notiz aus Vorlage“")) {
+            if (template) it.remove("template") else it.put("template", true)
+        }
     }
 }
 
 // ================================================================
 // NOTE LIST
 // ================================================================
+
+@Composable
+private fun TagChip(label: String, tag: String, state: AppState) {
+    Text(label, style = Type.subheadline, color = palette.label,
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(palette.surface)
+            .clickable(onClickLabel = "#$tag") { state.push(Route.NoteList("tag:$tag")) }.padding(horizontal = 12.dp, vertical = 6.dp))
+}
 
 fun notesFor(sync: SyncEngine, key: String): Pair<List<SyncObject>, String> {
     val notes = sync.all("note")
@@ -270,15 +301,15 @@ fun notesFor(sync: SyncEngine, key: String): Pair<List<SyncObject>, String> {
     if (key == "archive") return kept.filter { Model.archived(it) } to tr("Archiv")
     val live = kept.filter { !Model.archived(it) }
     return when {
-        key == "locked" -> live.filter { it.data.has("enc") } to tr("Gesperrt")
+        key == "locked" -> live.filter { Model.isLocked(it) } to tr("Gesperrt")
         key == "shared-notes" -> live.filter { it.share != null && sync.get(it.data.optString("folder")) == null } to tr("Mit mir geteilt")
         key.startsWith("folder:") -> {
             val id = key.removePrefix("folder:")
-            live.filter { it.data.optString("folder") == id } to (sync.get(id)?.data?.optString("name") ?: tr("Ordner"))
+            live.filter { it.data.optString("folder") == id } to (sync.get(id)?.data?.optString("name") ?: trn("Ordner", "Ordner", 1))
         }
         key.startsWith("tag:") -> {
             val tag = key.removePrefix("tag:")
-            live.filter { tag in Model.tags(it) } to "#$tag"
+            live.filter { note -> Model.tags(note).any { Model.tagWithin(it, tag) } } to "#$tag"
         }
         else -> live to tr("Alle Notizen")
     }
@@ -286,7 +317,7 @@ fun notesFor(sync: SyncEngine, key: String): Pair<List<SyncObject>, String> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteListScreen(state: AppState, key: String, revision: Long) {
+fun NoteListScreen(state: AppState, key: String, revision: Long, search: String = "") {
     val sync = state.sync
     val (notes, title) = remember(revision, key) { notesFor(sync, key) }
     val folderId = key.removePrefix("folder:").takeIf { key.startsWith("folder:") }
@@ -297,16 +328,18 @@ fun NoteListScreen(state: AppState, key: String, revision: Long) {
         else sync.all("folder").filter { folderParent(sync, it) == key.removePrefix("folder:") }
             .sortedWith(compareBy({ it.data.optDouble("order", 0.0) }, { it.data.optString("name").lowercase() }))
     }
-    var query by remember { mutableStateOf("") }
-    var menu by remember { mutableStateOf<SyncObject?>(null) }
+    var query by rememberSaveable(key, search) { mutableStateOf(search) }
+    var menu by rememberObject(sync)
     var createMenu by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf<String?>(null) }
-    var moving by remember { mutableStateOf<SyncObject?>(null) }
+    var moving by rememberObject(sync)
+    var erasing by rememberObject(sync)
+    var swiped by remember { mutableStateOf<String?>(null) }
     var locking by remember { mutableStateOf<Pair<SyncObject, Boolean>?>(null) }
 
     // Searching "Alle Notizen" also finds archived notes (marked "im Archiv").
     val pool = if (key == "all" && query.isNotBlank()) notes + notesFor(sync, "archive").first else notes
-    val shown = pool.filter { query.isBlank() || Model.text(it).contains(query, true) }
+    val shown = pool.filter { query.isBlank() || Model.noteMatches(it, query) }
     var sortMenu by remember { mutableStateOf(false) }
     var templates by remember { mutableStateOf(false) }
     var gallery by remember { mutableStateOf(sync.noteGallery) }
@@ -315,9 +348,9 @@ fun NoteListScreen(state: AppState, key: String, revision: Long) {
 
     LargeTitleScreen(
         title = title,
-        backLabel = tr("Ordner"),
+        backLabel = backLabel(state, tr("Ordner")),
         onBack = { state.pop() },
-        subtitle = if (notes.size == 1) tr("1 Notiz") else tr("{size} Notizen", "size" to notes.size),
+        subtitle = trn("{n} Notiz", "{n} Notizen", notes.size),
         actions = {
             if (state.vaultKey != null) BarButton(Glyph.LockOpen, tr("Entsperrte Notizen jetzt sperren")) { state.lockAll() }
             // Inside a folder: create a subfolder, list or board here – the folder as a project's filing place.
@@ -327,9 +360,10 @@ fun NoteListScreen(state: AppState, key: String, revision: Long) {
         },
     ) {
         item(key = "search") { SearchField(query, { query = it }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        if (query.isNotBlank() && key != "trash") item(key = "mark-search") { MarkSearch(state, query, key, revision) }
         if (subfolders.isNotEmpty() && query.isBlank()) section("subfolders", header = tr("Ordner")) {
             subfolders.forEachIndexed { index, folder ->
-                GroupRow(folder.data.optString("name", tr("Ordner")), Glyph.Folder,
+                GroupRow(folder.data.optString("name", trn("Ordner", "Ordner", 1)), Glyph.Folder,
                     detail = "${sync.all("note").count { it.data.optString("folder") == folder.id && !it.data.has("trashed") }}",
                     dragPayload = "folder:${folder.id}",
                     modifier = Modifier.dropZone({ acceptsOnFolder(it, folder.id) }) { dropOnFolder(state, it, folder.id) },
@@ -359,7 +393,8 @@ fun NoteListScreen(state: AppState, key: String, revision: Long) {
         } else groups.forEach { (group, items) ->
             section("group-$group", header = group.ifEmpty { null }) {
                 items.forEachIndexed { index, item ->
-                    SwipeNoteRow(state, item.note, index < items.lastIndex, key, stamp = item.stamp, onMenu = { menu = item.note })
+                    SwipeNoteRow(state, item.note, index < items.lastIndex, swiped, { swiped = it }, stamp = item.stamp,
+                        onMove = { moving = item.note }, onErase = { erasing = item.note }, onMenu = { menu = item.note })
                 }
             }
         }
@@ -367,12 +402,13 @@ fun NoteListScreen(state: AppState, key: String, revision: Long) {
 
     menu?.let { note ->
         val trashed = note.data.has("trashed")
-        val locked = note.data.has("enc")
+        val locked = Model.isLocked(note)
         ActionSheet(Model.title(note), if (trashed) listOf(
             SheetAction(tr("Wiederherstellen")) { restoreNote(state, note) },
-            SheetAction(tr("Endgültig löschen"), destructive = true) { sync.delete(note.id) },
+            SheetAction(tr("Endgültig löschen"), destructive = true) { erasing = note },
         ) else listOf(
-            SheetAction(if (note.data.optBoolean("pinned")) tr("Lösen") else tr("Anheften")) { sync.update(note.id) { it.put("pinned", !it.optBoolean("pinned")) } },
+            SheetAction(if (note.data.optBoolean("pinned")) tr("Nicht mehr anheften") else tr("Anheften")) { state.change(note.id) { it.put("pinned", !it.optBoolean("pinned")) } },
+            markAction(state, note),
             SheetAction(tr("Verschieben …")) { moving = note },
             archiveAction(state, note),
             templateAction(state, note),
@@ -382,6 +418,7 @@ fun NoteListScreen(state: AppState, key: String, revision: Long) {
         )) { menu = null }
     }
     moving?.let { note -> MoveSheet(state, note) { moving = null } }
+    erasing?.let { note -> EraseQuestion(state, note, onDismiss = { erasing = null }) }
     // Like Apple: "View as Gallery / List" and the sort order in one menu.
     if (templates) TemplateSheet(state, key.takeIf { it.startsWith("folder:") }) { templates = false }
     if (sortMenu) ActionSheet(null, listOf(
@@ -400,52 +437,44 @@ fun NoteListScreen(state: AppState, key: String, revision: Long) {
 }
 
 fun trashNote(state: AppState, note: SyncObject) {
-    state.sync.update(note.id) { it.put("trashed", Model.now()) }
-    state.toastLater(tr("In „Zuletzt gelöscht“ verschoben"))
+    state.change(note.id, tr("In „Zuletzt gelöscht“ verschoben")) { it.put("trashed", Model.now()) }
 }
 
 fun restoreNote(state: AppState, note: SyncObject) {
     val sync = state.sync
-    sync.update(note.id) { data ->
-        data.remove("trashed")
-        if (sync.get(data.optString("folder")) == null)
-            data.put("folder", Model.privateFolder(sync.userId))
+    sync.launch {
+        state.toastLater(try {
+            val home = sync.restoreNote(note.id)
+            if (home == null) tr("Notiz wiederhergestellt")
+            else tr("Notiz wiederhergestellt. Ihren Ordner gibt es nicht mehr, sie liegt jetzt in „{name}“.", "name" to home)
+        } catch (error: Exception) { errorText(error) })
     }
-    state.toastLater(tr("Notiz wiederhergestellt"))
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** A note in its list: to the left the buttons, to the right it is pinned (card 3950bd32, like Apple). */
 @Composable
-fun SwipeNoteRow(state: AppState, note: SyncObject, divider: Boolean, key: String, stamp: Double? = null, onMenu: () -> Unit) {
+fun SwipeNoteRow(state: AppState, note: SyncObject, divider: Boolean, swiped: String?, onSwiped: (String?) -> Unit, stamp: Double? = null,
+                 onMove: () -> Unit, onErase: () -> Unit, onMenu: () -> Unit) {
     val colors = palette
-    val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        when (value) {
-            SwipeToDismissBoxValue.EndToStart -> {
-                if (note.data.has("trashed")) state.sync.delete(note.id) else trashNote(state, note)
-                true
-            }
-            SwipeToDismissBoxValue.StartToEnd -> {
-                if (!note.data.has("trashed")) state.sync.update(note.id) { it.put("pinned", !it.optBoolean("pinned")) }
-                false
-            }
-            else -> false
-        }
-    })
-    SwipeToDismissBox(
-        state = dismiss,
-        backgroundContent = {
-            val toDelete = dismiss.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            Box(
-                Modifier.fillMaxSize().background(if (toDelete) colors.red else colors.accent).padding(horizontal = 20.dp),
-                contentAlignment = if (toDelete) Alignment.CenterEnd else Alignment.CenterStart,
-            ) {
-                GlyphIcon(if (toDelete) Glyph.Trash else Glyph.Pin, Color.White, 22.dp)
-            }
-        },
-    ) {
+    val trashed = note.data.has("trashed")
+    val pinned = note.data.optBoolean("pinned")
+    val pin = SwipeAction(if (pinned) tr("Nicht mehr anheften") else tr("Anheften"), Glyph.Pin, colors.accent) { state.change(note.id) { it.put("pinned", !it.optBoolean("pinned")) } }
+    val delete = SwipeAction(tr("Löschen"), Glyph.Trash, SWIPE_RED) { if (trashed) onErase() else trashNote(state, note) }
+    SwipeRow(note.id, swiped, onSwiped, leading = pin.takeIf { !trashed },
+        trailing = if (trashed) listOf(delete) else listOf(SwipeAction(tr("Verschieben"), Glyph.Folder, SWIPE_INDIGO, onMove), delete)) {
         Box(Modifier.background(colors.surface)) {
             NoteRow(state, note, divider, stamp = stamp, onLongClick = onMenu) { state.push(Route.Editor(note.id)) }
         }
+    }
+}
+
+/** Asked before a note is gone for good, wherever that is chosen – the same words as on Ubuntu. */
+@Composable
+fun EraseQuestion(state: AppState, note: SyncObject, onDismiss: () -> Unit, onErased: () -> Unit = {}) {
+    AlertDialog(tr("Endgültig löschen?"), tr("Die Notiz wird auf allen Geräten gelöscht."), tr("Löschen"), destructive = true, onDismiss = onDismiss) {
+        onDismiss()
+        state.sync.delete(note.id)
+        onErased()
     }
 }
 
@@ -482,7 +511,7 @@ fun NoteRow(state: AppState, note: SyncObject, divider: Boolean, stamp: Double? 
                         Model.shortDate(stamp ?: Model.modified(note)),
                         style = Type.subheadline, color = colors.label)
                     Spacer(Modifier.width(8.dp))
-                    Text(Model.preview(note).ifEmpty { if (Model.isLocked(note)) tr("Gesperrt") else tr("Kein weiterer Text") },
+                    Text(Model.preview(note).ifEmpty { if (Model.isLocked(note)) trn("Gesperrt", "Gesperrt", 1) else tr("Kein weiterer Text") },
                         style = Type.subheadline, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (note.share != null && note.updatedBy != 0 && note.updatedBy != sync.userId) {
@@ -539,11 +568,11 @@ fun Thumbnail(sync: SyncEngine, fileId: String, share: String?, size: Int, modif
     val bitmap by produceState<ImageBitmap?>(null, fileId) {
         value = withContext(Dispatchers.IO) {
             try {
-                val bytes = sync.fetchFile(fileId, share).readBytes()
+                val bytes = sync.fetchFile(fileId, share)
                 RichEditor.decodeImage(bytes, maxSize = 480)?.asImageBitmap()
-                    .also { if (it == null) android.util.Log.w("LiNotes", tr("Vorschaubild nicht lesbar: {fileId} ({size} Bytes)", "fileId" to fileId, "size" to bytes.size)) }
+                    .also { if (it == null) logged("Thumbnail not readable, ${bytes.size} bytes") }
             } catch (error: Exception) {
-                android.util.Log.w("LiNotes", tr("Vorschaubild nicht geladen: {fileId}", "fileId" to fileId), error)
+                logged("Thumbnail not loaded", error)
                 null
             }
         }
@@ -553,13 +582,45 @@ fun Thumbnail(sync: SyncEngine, fileId: String, share: String?, size: Int, modif
     }
 }
 
+/** Names where "back" really leads, the page under this one (card 448bd832) – the same while this page slides out. */
+@Composable
+fun backLabel(state: AppState, otherwise: String): String = remember {
+    val sync = state.sync
+    fun name(id: String) = sync.get(id)?.data?.optString("name")
+    when (val under = state.stack.getOrNull(state.stack.lastIndex - 1)) {
+        Route.Folders -> tr("Ordner")
+        is Route.NoteList -> notesFor(sync, under.key).second
+        is Route.Editor -> sync.get(under.noteId)?.let { Model.title(it) }
+        Route.Lists -> tr("Listen")
+        Route.Boards -> tr("Aufgaben")
+        Route.Plans -> tr("Pläne")
+        is Route.ListDetail -> name(under.listId)
+        is Route.Board -> name(under.boardId)
+        is Route.Plan -> name(under.planId)
+        else -> null
+    }?.takeIf { it.isNotBlank() } ?: otherwise
+}
+
+/** A folder to choose: its path, and whether others see it. */
+fun folderLabel(sync: SyncEngine, folder: SyncObject): String =
+    folderPath(sync, folder).let { if (folder.share != null) tr("{name} (geteilt)", "name" to it) else it }
+
 @Composable
 fun MoveSheet(state: AppState, note: SyncObject, onDone: () -> Unit) {
     val sync = state.sync
     val folders = sync.all("folder").filter { it.id != note.data.optString("folder") }
         .sortedWith(compareBy({ it.share != null }, { folderPath(sync, it).lowercase() }))
-    ActionSheet(tr("Verschieben nach"), folders.map { folder ->
-        val label = folderPath(sync, folder) + if (folder.share != null) " (geteilt)" else ""
-        SheetAction(label) { moveNoteTo(state, note.id, folder.id) }
-    }, onDone)
+    // Someone else's shared note cannot go into a private folder (moveNoteTo): no folder that would stay empty.
+    val mayLeave = note.share == null || note.owner == sync.userId
+    var creating by rememberSaveable { mutableStateOf(false) }
+    if (creating) FolderDialog(onDismiss = onDone) { name, _ ->
+        val folder = sync.put("folder", JSONObject().put("name", name).put("order", Model.now()))
+        onDone()
+        moveNoteTo(state, note.id, folder.id)
+    }
+    else ActionSheet(tr("Verschieben nach"), (if (mayLeave) listOf(SheetAction(tr("Neuer Ordner") + " …") { creating = true }) else emptyList()) +
+        folders.map { folder ->
+            val label = folderLabel(sync, folder)
+            SheetAction(label) { onDone(); moveNoteTo(state, note.id, folder.id) }
+        }, dismissAfter = true, onDismiss = onDone)
 }

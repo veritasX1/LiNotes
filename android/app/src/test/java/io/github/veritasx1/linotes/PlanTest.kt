@@ -28,13 +28,13 @@ class PlanTest {
         assertEquals(listOf("Di 06.10.", "Mi 07.10.", "Do 08.10."), Plans.columnLabels(dates, today))
         assertEquals(1, Plans.todayColumn(dates, today))
 
-        val weeks = JSONObject("""{"cols":{"type":"weeks","count":3},"rows":["Bad","Küche","Müll"],"rot":{"people":["Olaf","Erika"],"start":"2026-09-28"}}""")
+        val weeks = JSONObject("""{"cols":{"type":"weeks","count":3},"rows":["Bad","Küche","Müll"],"rot":{"people":["Otto","Erika"],"start":"2026-09-28"}}""")
         assertEquals(listOf("KW 41 · 05.10.", "KW 42 · 12.10.", "KW 43 · 19.10."), Plans.columnLabels(weeks, today))
-        assertEquals(listOf("Erika", "Olaf", "Erika"), (0..2).map { Plans.cellText(weeks, it, 0, today) })
-        assertEquals(listOf("Erika", "Olaf", "Erika"), (0..2).map { Plans.cellText(weeks, 0, it, today) })
+        assertEquals(listOf("Erika", "Otto", "Erika"), (0..2).map { Plans.cellText(weeks, it, 0, today) })
+        assertEquals(listOf("Erika", "Otto", "Erika"), (0..2).map { Plans.cellText(weeks, 0, it, today) })
         val changed = Plans.setCell(weeks, 0, 0, "Gast")
         assertEquals("Gast", Plans.cellText(changed, 0, 0, today))
-        assertEquals("Olaf", Plans.cellText(changed, 1, 0, today))
+        assertEquals("Otto", Plans.cellText(changed, 1, 0, today))
 
         var free = JSONObject("""{"cols":{"type":"free","labels":["A","B"]},"rows":["x","y"]}""")
         free = Plans.setCell(free, 1, 1, "z", "blue")

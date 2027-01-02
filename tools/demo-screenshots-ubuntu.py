@@ -89,7 +89,7 @@ def seed(sync):
         {"t": "check", "x": "Fahrradschloss und Helm"},
         {"t": "check", "x": "Ladekabel und Powerbank"},
         {"t": "heading", "x": "Budget"},
-        model.table_block([["Posten", "Betrag", "Wer"], ["Unterkunft", "240 €", "Mia"], ["Bahn", "78 €", "Olaf"], ["Essen", "120 €", "beide"]]),
+        model.table_block([["Posten", "Betrag", "Wer"], ["Unterkunft", "240 €", "Mia"], ["Bahn", "78 €", "Otto"], ["Essen", "120 €", "beide"]]),
         {"t": "body", "x": calc_line, "s": [span(calc_line, "438", "b")]},
         {"t": "body", "x": link_line, "s": [span(link_line, "Radtour Kühlungsborn", "n:" + tour["id"])]},
     ], 3, pinned=True)
@@ -165,7 +165,7 @@ def seed(sync):
     # plans
     today = datetime.date.today()
     putz = {**plans.template("putzplan"), "name": "Putzplan WG", "order": 1}
-    putz["rot"] = {"people": ["Olaf", "Mia", "Ben"], "start": plans.monday(today).isoformat()}
+    putz["rot"] = {"people": ["Otto", "Mia", "Ben"], "start": plans.monday(today).isoformat()}
     putz["cols"]["count"] = 5
     putz = plans.set_cell(putz, 2, 1, "Ben (Urlaub)", "yellow")
     ids = {"putz": sync.put("plan", putz, None, notify=False)["id"]}
@@ -295,7 +295,7 @@ def run(app):
     win = app.get_active_window()
     sync = win.sync
     if not sync.is_local:
-        win.on_local(None, "Olaf")
+        win.on_local(None, "Otto")
     if DARK:
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
     win.set_default_size(1280, 800)

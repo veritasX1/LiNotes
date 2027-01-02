@@ -32,8 +32,8 @@ def register(client, app, username, name):
 def test_all():
     app = create_app(tempfile.mkdtemp())
     client = app.test_client()
-    olaf_account, olaf_id_key, otto, olaf_id = register(client, app, "otto", "Olaf")
-    anna_account, anna_id_key, erika, anna_id = register(client, app, "erika", "Erika")
+    otto_account, otto_id_key, otto, otto_id = register(client, app, "otto", "Otto")
+    erika_account, erika_id_key, erika, erika_id = register(client, app, "erika", "Erika")
 
     # No registration without invite; invites are single use.
     bad = client.post("/api/register", json={"invite": "XXXX", "username": "evil", "auth": "a" * 44,
@@ -41,14 +41,14 @@ def test_all():
     assert bad.status_code == 403
 
     # Login with the derived auth value; a new device restores the identity.
-    login = client.post("/api/login", json={"username": "otto", "auth": olaf_account.auth, "device": "zweites Gerät"})
+    login = client.post("/api/login", json={"username": "otto", "auth": otto_account.auth, "device": "zweites Gerät"})
     assert login.status_code == 200
-    restored = e2e.Identity.from_sealed(olaf_account, login.json["identity"])
-    assert restored.public == olaf_id_key.public
-    assert client.post("/api/login", json={"username": "otto", "auth": anna_account.auth}).status_code == 401
+    restored = e2e.Identity.from_sealed(otto_account, login.json["identity"])
+    assert restored.public == otto_id_key.public
+    assert client.post("/api/login", json={"username": "otto", "auth": erika_account.auth}).status_code == 401
 
     # Private objects are opaque to the server and invisible to others.
-    box = e2e.seal(olaf_account.private_key, {"title": "Kontodaten"}, "n1|m")
+    box = e2e.seal(otto_account.private_key, {"title": "Kontodaten"}, "n1|m")
     client.post("/api/sync", json={"changes": [{"id": "n1", "kind": "note", "data": {"v": 2, "m": box}}]}, headers=otto)
     raw = app.store.connect().execute("SELECT data FROM objects WHERE id='n1'").fetchone()[0]
     assert "Kontodaten" not in raw
@@ -56,21 +56,21 @@ def test_all():
     assert client.get("/api/objects/n1", headers=erika).status_code == 404
     assert client.get("/api/objects/n1", headers=otto).json["id"] == "n1"
 
-    # A shared list: Olaf creates a share with Erika and a list in it.
+    # A shared list: Otto creates a share with Erika and a list in it.
     share_key = e2e.new_key()
-    keys = {str(olaf_id): e2e.wrap_key(share_key, olaf_id_key.public, "s1"),
-            str(anna_id): e2e.wrap_key(share_key, anna_id_key.public, "s1")}
+    keys = {str(otto_id): e2e.wrap_key(share_key, otto_id_key.public, "s1"),
+            str(erika_id): e2e.wrap_key(share_key, erika_id_key.public, "s1")}
     result = client.post("/api/sync", json={"changes": [
-        {"id": "s1", "kind": "share", "members": [anna_id], "data": {"keys": keys}},
+        {"id": "s1", "kind": "share", "members": [erika_id], "data": {"keys": keys}},
         {"id": "l1", "kind": "list", "share": "s1", "data": {"v": 2, "m": e2e.seal(share_key, {"name": "Einkauf"}, "l1|m")}},
     ]}, headers=otto).json["results"]
     assert [r["status"] for r in result] == ["ok", "ok"]
     pulled = client.get("/api/sync?since=0", headers=erika).json
     assert {o["id"] for o in pulled["objects"]} == {"s1", "l1"} and pulled["shares"] == ["s1"]
     share = [o for o in pulled["objects"] if o["id"] == "s1"][0]
-    anna_key = e2e.unwrap_key(anna_id_key, share["data"]["keys"][str(anna_id)], "s1")
+    erika_key = e2e.unwrap_key(erika_id_key, share["data"]["keys"][str(erika_id)], "s1")
     listing = [o for o in pulled["objects"] if o["id"] == "l1"][0]
-    assert e2e.open_sealed(anna_key, listing["data"]["m"], "l1|m") == {"name": "Einkauf"}
+    assert e2e.open_sealed(erika_key, listing["data"]["m"], "l1|m") == {"name": "Einkauf"}
 
     # Erika may add items but not change the members or steal the list.
     ok = client.post("/api/sync", json={"changes": [{"id": "i1", "kind": "item", "share": "s1", "data": {"v": 2}}]}, headers=erika).json
@@ -83,7 +83,7 @@ def test_all():
     assert outsider["results"][0]["status"] == "forbidden"
 
     # Moving an object out of the share (e.g. out of a shared folder): Erika gets a deletion
-    # stub instead of keeping a stale copy (regression 01.10.2026). Olaf still sees it.
+    # stub instead of keeping a stale copy (regression 01.10.2026). Otto still sees it.
     client.post("/api/sync", json={"changes": [{"id": "l2", "kind": "list", "share": "s1", "data": {"v": 2}}]}, headers=otto)
     cursor = client.get("/api/sync?since=0", headers=erika).json["cursor"]
     client.post("/api/sync", json={"changes": [{"id": "l2", "kind": "list", "share": None, "data": {"v": 2}}]}, headers=otto)
@@ -99,7 +99,7 @@ def test_all():
 
     # Adding her again later: she gets the older objects too.
     cursor = client.get("/api/sync?since=0", headers=erika).json["cursor"]
-    client.post("/api/sync", json={"changes": [{"id": "s1", "kind": "share", "members": [anna_id], "data": {"keys": keys}}]}, headers=otto)
+    client.post("/api/sync", json={"changes": [{"id": "s1", "kind": "share", "members": [erika_id], "data": {"keys": keys}}]}, headers=otto)
     again = client.get(f"/api/sync?since={cursor}", headers=erika).json
     assert {"l1", "i1"} <= {o["id"] for o in again["objects"]}
 
@@ -128,14 +128,14 @@ def test_all():
     msg_a = client.get(f"/api/relay/{channel}?after=0").json["messages"][0]["body"]
     ke_b, conf_b, expect_a = old_device.finish(bytes.fromhex(msg_a))
     post("B", json.dumps({"p": old_device.message.hex(), "c": conf_b.hex(),
-                          "k": e2e.seal(ke_b + ke_b, {"secret": base64.b64encode(olaf_account.secret).decode()}, "link")}))
+                          "k": e2e.seal(ke_b + ke_b, {"secret": base64.b64encode(otto_account.secret).decode()}, "link")}))
     reply = json.loads(client.get(f"/api/relay/{channel}?after=1").json["messages"][0]["body"])
     ke_a, conf_a, expect_b = new_device.finish(bytes.fromhex(reply["p"]))
     assert reply["c"] == expect_b.hex()
     secret = base64.b64decode(e2e.open_sealed(ke_a + ke_a, reply["k"], "link")["secret"])
-    assert e2e.Account(secret).auth == olaf_account.auth
+    assert e2e.Account(secret).auth == otto_account.auth
     stored = " ".join(row[0] for row in app.store.connect().execute("SELECT body FROM relay"))
-    assert base64.b64encode(olaf_account.secret).decode() not in stored and code not in stored
+    assert base64.b64encode(otto_account.secret).decode() not in stored and code not in stored
 
     # Link requests are rate limited per account.
     for _ in range(6):
@@ -157,7 +157,7 @@ def test_all():
     # Deleting an account removes its shares for the others too.
     temp_account, _k, temp, temp_id = register(client, app, "temp", "Temp")
     client.post("/api/sync", json={"changes": [
-        {"id": "s-temp", "kind": "share", "share": "s-temp", "data": {"v": 2}, "members": [anna_id]},
+        {"id": "s-temp", "kind": "share", "share": "s-temp", "data": {"v": 2}, "members": [erika_id]},
         {"id": "n-temp", "kind": "note", "share": "s-temp", "data": {"v": 2}},
         {"id": "p-temp", "kind": "note", "share": None, "data": {"v": 2}},
     ]}, headers=temp)
@@ -170,7 +170,7 @@ def test_all():
     # Brute force protection.
     for _ in range(10):
         client.post("/api/login", json={"username": "otto", "auth": "falsch"})
-    assert client.post("/api/login", json={"username": "otto", "auth": olaf_account.auth}).status_code == 429
+    assert client.post("/api/login", json={"username": "otto", "auth": otto_account.auth}).status_code == 429
     print("alle Server-Tests (v2) bestanden")
 
 

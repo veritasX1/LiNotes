@@ -1,6 +1,7 @@
 package io.github.veritasx1.linotes.ui
 
 import io.github.veritasx1.linotes.i18n.tr
+import io.github.veritasx1.linotes.i18n.trn
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -52,7 +54,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -94,8 +95,7 @@ fun evidenceDetails(sync: SyncEngine, item: JSONObject): String {
     val parts = mutableListOf(humanSize(item.optLong("b")))
     val at = item.optDouble("at", 0.0)
     if (at > 0) {
-        val moment = java.time.Instant.ofEpochMilli((at * 1000).toLong()).atZone(java.time.ZoneId.systemDefault())
-        parts += "%02d.%02d.%d %02d:%02d".format(moment.dayOfMonth, moment.monthValue, moment.year, moment.hour, moment.minute)
+        parts += io.github.veritasx1.linotes.data.Dates.stamp(at)
     }
     if (item.has("by")) parts += sync.userName(item.optInt("by"))
     item.optString("h").takeIf { it.isNotEmpty() }?.let { parts += tr("SHA-256 {take}…", "take" to (it.take(12))) }
@@ -105,7 +105,7 @@ fun evidenceDetails(sync: SyncEngine, item: JSONObject): String {
 fun humanSize(bytes: Long): String = when {
     bytes < 1024 -> tr("{bytes} Bytes", "bytes" to bytes)
     bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> "%.1f MB".format(java.util.Locale.GERMANY, bytes / 1024.0 / 1024.0)
+    else -> oneDecimal(bytes / 1024.0 / 1024.0, "MB")
 }
 
 fun historyEntry(column: SyncObject?, columnId: String, userId: Int): JSONObject =
@@ -130,7 +130,7 @@ private fun momentLabel(seconds: Double): String {
     return when (java.time.temporal.ChronoUnit.DAYS.between(moment.toLocalDate(), LocalDate.now())) {
         0L -> tr("heute, {time}", "time" to time)
         1L -> tr("gestern, {time}", "time" to time)
-        else -> "%02d.%02d.%d".format(moment.dayOfMonth, moment.monthValue, moment.year)
+        else -> io.github.veritasx1.linotes.data.Dates.full(moment.toLocalDate())
     }
 }
 
@@ -154,11 +154,11 @@ fun BoardsScreen(state: AppState, revision: Long) {
     val archivedBoards = everything.filter { Model.archived(it) }
     var archiveOpen by remember { mutableStateOf(false) }
     val cards = remember(revision) { sync.all("card") }
-    var creating by remember { mutableStateOf<String?>(null) }
-    var menu by remember { mutableStateOf<SyncObject?>(null) }
-    var renaming by remember { mutableStateOf<SyncObject?>(null) }
-    var moving by remember { mutableStateOf<SyncObject?>(null) }
-    var coloring by remember { mutableStateOf<SyncObject?>(null) }
+    var creating by rememberSaveable { mutableStateOf<String?>(null) }
+    var menu by rememberObject(sync)
+    var renaming by rememberObject(sync)
+    var moving by rememberObject(sync)
+    var coloring by rememberObject(sync)
 
     LargeTitleScreen(
         title = tr("Aufgaben"),
@@ -206,10 +206,7 @@ fun BoardsScreen(state: AppState, revision: Long) {
                 state.toastLater(if (dev) tr("„{name}“ ist jetzt ein Entwicklungsprojekt.", "name" to (board.data.optString("name"))) else tr("„{name}“ ist wieder ein einfaches Board.", "name" to (board.data.optString("name"))))
             },
         ) + (if (isDevBoard(board)) listOf(SheetAction(tr("Farben der Personen …")) { coloring = board }) else emptyList()) + listOf(
-            SheetAction(tr("Board löschen"), destructive = true) {
-                for (child in sync.all("card") + sync.all("column")) if (child.data.optString("board") == board.id) sync.delete(child.id)
-                sync.delete(board.id)
-            },
+            SheetAction(tr("Board löschen …"), destructive = true) { state.askDelete(board) },
         )) { menu = null }
     }
     moving?.let { board -> MoveToFolderSheet(state, board) { moving = null } }
@@ -231,25 +228,27 @@ fun BoardScreen(state: AppState, boardId: String, revision: Long) {
     val board = remember(revision, boardId) { sync.get(boardId) } ?: return
     val columns = remember(revision, boardId) { sync.all("column").filter { it.data.optString("board") == boardId }.sortedBy { it.data.optDouble("order", 0.0) } }
     val cards = remember(revision, boardId) { sync.all("card").filter { it.data.optString("board") == boardId && !it.data.optBoolean("archived") } }
-    var editing by remember { mutableStateOf<String?>(null) }
-    var moving by remember { mutableStateOf<SyncObject?>(null) }
-    var columnMenu by remember { mutableStateOf<SyncObject?>(null) }
-    var renameColumn by remember { mutableStateOf<SyncObject?>(null) }
-    var addColumn by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var moving by rememberObject(sync)
+    var columnMenu by rememberObject(sync)
+    var renameColumn by rememberObject(sync)
+    var addColumn by rememberSaveable { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
     // The magnifier finds cards by id, title, notes, fields, commits … (Model.cardMatches).
-    var searching by remember(boardId) { mutableStateOf(false) }
-    var query by remember(boardId) { mutableStateOf("") }
+    var searching by rememberSaveable(boardId) { mutableStateOf(false) }
+    var query by rememberSaveable(boardId) { mutableStateOf("") }
     val shown = if (searching && query.isNotBlank()) cards.filter { Model.cardMatches(it, query) { id -> sync.userName(id) } } else cards
     val width = LocalConfiguration.current.screenWidthDp
 
     Column(Modifier.fillMaxSize().background(colors.background).imePadding()) {
-        NavBar("", tr("Aufgaben"), { state.pop() }, actions = {
+        NavBar("", backLabel(state, tr("Aufgaben")), { state.pop() }, actions = {
             BarButton(Glyph.Search, tr("Karten suchen")) { searching = !searching; if (!searching) query = "" }
             BarButton(Glyph.Share, tr("Teilen")) { state.push(Route.Share(board.id)) }
             BarButton(Glyph.Plus, tr("Spalte hinzufügen")) { addColumn = true }
+            BarButton(Glyph.More, tr("Ansicht und Sortierung")) { sorting = true }
         })
         Text(board.data.optString("name"), style = Type.largeTitle, color = colors.label, modifier = Modifier.padding(horizontal = 16.dp))
-        Text(tr("{size} Karten · ", "size" to cards.size) + shareLabel(sync, board) + if (isDevBoard(board)) tr(" · Entwicklungsprojekt") else "",
+        Text(trn("{n} Karte · ", "{n} Karten · ", cards.size) + shareLabel(sync, board) + if (isDevBoard(board)) tr(" · Entwicklungsprojekt") else "",
             style = Type.subheadline, color = colors.secondary, modifier = Modifier.padding(horizontal = 16.dp))
         if (searching) {
             val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -258,7 +257,7 @@ fun BoardScreen(state: AppState, boardId: String, revision: Long) {
                 Spacer(Modifier.width(10.dp))
                 TextButton(tr("Abbrechen")) { searching = false; query = "" }
             }
-            if (query.isNotBlank()) Text(if (shown.size == 1) tr("1 Treffer") else tr("{size} Treffer", "size" to shown.size), style = Type.footnote, color = colors.secondary,
+            if (query.isNotBlank()) Text(trn("{n} Treffer", "{n} Treffer", shown.size), style = Type.footnote, color = colors.secondary,
                 modifier = Modifier.padding(horizontal = 16.dp).padding(top = 4.dp))
             androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         }
@@ -268,7 +267,7 @@ fun BoardScreen(state: AppState, boardId: String, revision: Long) {
             // While searching only the columns with hits – the hit is right there, no swiping.
             items(if (shown === cards) columns else columns.filter { column -> shown.any { it.data.optString("column") == column.id } },
                 key = { it.id }) { column ->
-                val columnCards = shown.filter { it.data.optString("column") == column.id }.sortedBy { it.data.optDouble("order", 0.0) }
+                val columnCards = Model.sortCards(shown.filter { it.data.optString("column") == column.id }, board.data.optString("sort"))
                 val columnTotal = if (shown === cards) columnCards.size else cards.count { it.data.optString("column") == column.id }
                 Column(Modifier.width((width * 0.82f).dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(if (colors.dark) colors.fill.copy(alpha = 0.5f) else colors.fill).padding(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,7 +285,7 @@ fun BoardScreen(state: AppState, boardId: String, revision: Long) {
                     }
                     Spacer(Modifier.height(8.dp))
                     AddCardField(colors.accent) { title ->
-                        val order = (columnCards.lastOrNull()?.data?.optDouble("order", 0.0) ?: 0.0) + 1
+                        val order = (columnCards.maxOfOrNull { it.data.optDouble("order", 0.0) } ?: 0.0) + 1
                         sync.put("card", JSONObject().put("board", boardId).put("column", column.id).put("title", title)
                             .put("order", order).put("created_by", sync.userId).put("created", Model.now())
                             .put("history", org.json.JSONArray().put(historyEntry(column, column.id, sync.userId))), board.share)
@@ -303,7 +302,7 @@ fun BoardScreen(state: AppState, boardId: String, revision: Long) {
                 val last = cards.filter { it.data.optString("column") == column.id }.maxOfOrNull { it.data.optDouble("order", 0.0) } ?: 0.0
                 sync.update(card.id) { it.put("column", column.id).put("order", last + 1); recordMove(it, columns, column.id, sync.userId) }
             }
-        } + SheetAction(tr("Karte löschen"), destructive = true) { sync.delete(card.id) }) { moving = null }
+        } + SheetAction(tr("Karte löschen …"), destructive = true) { state.askDelete(card) }) { moving = null }
     }
     columnMenu?.let { column ->
         val index = columns.indexOf(column)
@@ -311,12 +310,14 @@ fun BoardScreen(state: AppState, boardId: String, revision: Long) {
             add(SheetAction(tr("Umbenennen")) { renameColumn = column })
             if (index > 0) add(SheetAction(tr("Nach links")) { swapColumns(state, columns, index, index - 1) })
             if (index < columns.lastIndex) add(SheetAction(tr("Nach rechts")) { swapColumns(state, columns, index, index + 1) })
-            add(SheetAction(tr("Spalte löschen"), destructive = true) {
-                cards.filter { it.data.optString("column") == column.id }.forEach { sync.delete(it.id) }
-                sync.delete(column.id)
-            })
+            add(SheetAction(tr("Spalte löschen …"), destructive = true) { state.askDelete(column) })
         }) { columnMenu = null }
     }
+    if (sorting) ActionSheet(null, Model.CARD_SORTS.map { (sort, label) ->
+        SheetAction(label + if (sort == board.data.optString("sort")) " ✓" else "") {
+            sync.update(board.id) { if (sort.isEmpty()) it.remove("sort") else it.put("sort", sort) }
+        }
+    }) { sorting = false }
     renameColumn?.let { column ->
         AlertDialog(tr("Spalte umbenennen"), confirm = tr("Sichern"), fields = listOf(AlertField(tr("Name"), column.data.optString("name"))),
             onDismiss = { renameColumn = null }) { values ->
@@ -371,7 +372,8 @@ private fun CardView(state: AppState, card: SyncObject, isLast: Boolean, dev: Bo
         if (data.optString("notes").isNotEmpty()) {
             // At most two lines, ending in "…" (like Mail's two-line preview); line breaks of the notes
             // become spaces so no line is wasted. The whole text is in the card sheet.
-            val preview = data.optString("notes").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").take(400)
+            // Only the beginning is looked at: long notes were split word by word for every card at every change (32d99168).
+            val preview = remember(data) { data.optString("notes").trimStart().take(1200).split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").take(400) }
             Text(commentText(preview, Model.commentColors(state.sync, data.optString("board")), lineStart = false),
                 style = Type.footnote, color = colors.secondary, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
@@ -412,14 +414,14 @@ fun dueLabel(day: LocalDate): String {
         0L -> tr("Heute")
         1L -> tr("Morgen")
         -1L -> tr("Gestern")
-        else -> "%02d.%02d.".format(day.dayOfMonth, day.monthValue)
+        else -> io.github.veritasx1.linotes.data.Plans.short(day)
     }
 }
 
 @Composable
 private fun AddCardField(accent: Color, onAdd: (String) -> Unit) {
     val colors = palette
-    var text by remember { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.surface.copy(alpha = 0.7f)).heightIn(min = 44.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         GlyphIcon(Glyph.Plus, accent, 14.dp)
@@ -439,13 +441,13 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
     val colors = palette
     val sync = state.sync
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
     val card = sync.get(cardId) ?: return onDone()
+    var opened by remember { mutableStateOf(JSONObject(card.data.toString())) }      // what this sheet started from (card bb77f3d7)
     var title by remember { mutableStateOf(card.data.optString("title")) }
     var notes by remember { mutableStateOf(card.data.optString("notes")) }
     var due by remember { mutableStateOf(card.data.optString("due").takeIf { it.isNotEmpty() && it != "null" }) }
     var assignee by remember { mutableStateOf(card.data.optInt("assignee")) }
-    var calendarOpen by remember { mutableStateOf(false) }
+    var calendarOpen by rememberSaveable { mutableStateOf(false) }
     // Only people the board is shared with (and oneself) – not everyone one knows. Someone assigned
     // earlier who is no longer in the board stays visible, so it can be undone.
     val assignable = remember(card.share) {
@@ -459,29 +461,22 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
     var column by remember { mutableStateOf(card.data.optString("column")) }
     var priority by remember { mutableStateOf(card.data.optString("priority").takeIf { it in PRIORITY_MARKS } ?: "") }
     val dev = isDevBoard(sync.get(card.data.optString("board")))
-    fun text(key: String) = card.data.optString(key).takeIf { it != "null" }.orEmpty()
+    fun text(key: String, of: JSONObject = card.data) = of.optString(key).takeIf { it != "null" }.orEmpty()
     var impact by remember { mutableStateOf(text("impact")) }
     var verification by remember { mutableStateOf(text("verification")) }
     var version by remember { mutableStateOf(text("version")) }
     val scope = rememberCoroutineScope()
     var filesRevision by remember { mutableIntStateOf(0) }
+    val arrived by sync.revision.collectAsStateCompat()
     // Which list the attach menu adds to: "files" (attachments) or "evidence" (verification records).
     var attachMenu by remember { mutableStateOf<String?>(null) }
-    val files = remember(filesRevision) { sync.get(cardId)?.let { cardFiles(it.data) } ?: emptyList() }
-    val evidence = remember(filesRevision) { sync.get(cardId)?.let { cardEvidence(it.data) } ?: emptyList() }
+    val files = remember(filesRevision, arrived) { sync.get(cardId)?.let { cardFiles(it.data) } ?: emptyList() }
+    val evidence = remember(filesRevision, arrived) { sync.get(cardId)?.let { cardEvidence(it.data) } ?: emptyList() }
 
-    fun attach(name: String, mime: String, bytes: ByteArray, key: String = "files") {
+    fun attach(name: String, mime: String, bytes: ByteArray, key: String = "files", onKept: () -> Unit = {}) {
         // Runs on in the background when the card is closed; the entry goes to the card either way.
-        state.upload(name, bytes, card.share, target = "$cardId/$key") { reference ->
-            val entry = JSONObject().put("f", reference).put("n", name).put("m", mime).put("b", bytes.size)
-            if (key == "evidence") entry.put("h", sha256(bytes)).put("at", Model.now()).put("by", sync.userId)
-            sync.update(cardId) { data ->
-                val array = data.optJSONArray(key) ?: org.json.JSONArray()
-                array.put(entry)
-                data.put(key, array)
-            }
-            filesRevision++
-        }
+        val place = AppState.Place(cardId, key, name)
+        state.attach(place, mime, bytes, state.blockFor(place, mime, bytes, photo = false), onKept)
     }
 
     fun photoName(mime: String) = tr("Foto ") + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss")) +
@@ -501,8 +496,7 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
             try {
                 val file = withContext(Dispatchers.IO) {
                     val source = sync.fetchFile(item.getString("f"), card.share)
-                    val folder = java.io.File(context.cacheDir, "attachments/" + item.getString("f").substringAfter(":").take(12)).apply { mkdirs() }
-                    java.io.File(folder, java.io.File(item.optString("n", tr("Datei"))).name).also { source.copyTo(it, overwrite = true) }
+                    sync.attachments.show(item.getString("f").substringAfter(":"), java.io.File(item.optString("n", tr("Datei"))).name, source)
                 }
                 state.quickLook = LookFile(file, item.optString("m", "application/octet-stream"))
             } catch (error: Exception) {
@@ -511,17 +505,19 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
         }
     }
 
-    fun save() {
-        sync.update(cardId) { data ->
+    fun keep() {
+        // From what was opened, not from what is there now: only what was changed in here counts. Writing all fields put the old
+        // text back over a comment someone had just added (card bb77f3d7).
+        JSONObject(opened.toString()).let { data ->
             data.put("title", title.trim().ifEmpty { data.optString("title") })
-            data.put("notes", notes)
-            if (due != null) data.put("due", due) else data.remove("due")
-            if (assignee != 0) data.put("assignee", assignee) else data.remove("assignee")
-            if (color != null) data.put("color", color) else data.remove("color")
+            if (notes != opened.optString("notes")) data.put("notes", notes)
+            if (due != null) data.put("due", due) else if (!data.isNull("due")) data.remove("due")
+            if (assignee != 0) data.put("assignee", assignee) else if (data.optInt("assignee") != 0) data.remove("assignee")
+            if (color != null) data.put("color", color) else if (!data.isNull("color")) data.remove("color")
             if (priority.isNotEmpty()) data.put("priority", priority) else data.remove("priority")
             if (dev) {
                 for ((key, value) in listOf("impact" to impact, "verification" to verification, "version" to version)) {
-                    if (value.isNotBlank()) data.put(key, value.trim()) else data.remove(key)
+                    if (value != text(key, opened)) { if (value.isNotBlank()) data.put(key, value.trim()) else data.remove(key) }
                 }
             }
             if (column != data.optString("column")) {
@@ -529,9 +525,14 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
                 data.put("order", Model.now())
                 recordMove(data, columns, column, sync.userId)
             }
+            if (data.toString() == opened.toString()) return
+            sync.putOver(cardId, opened, data)
+            opened = data
         }
-        onDone()
     }
+
+    fun save() { keep(); onDone() }
+    OnLeaving { keep() }
 
     Dialog(onDismissRequest = { save() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         UseWholeScreen()
@@ -555,7 +556,7 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
                         HorizontalDivider(Modifier.padding(start = 16.dp), 0.5.dp, colors.separator)
                         Text(link, style = Type.subheadline, color = colors.accentText, maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().clickable(onClickLabel = tr("Link öffnen")) { runCatching { uriHandler.openUri(link) } }
+                            modifier = Modifier.fillMaxWidth().clickable(onClickLabel = tr("Link öffnen")) { state.openLink(link) }
                                 .padding(horizontal = 16.dp, vertical = 12.dp))
                     }
                 }
@@ -566,7 +567,7 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
                     // Like Reminders: a switch turns the date on, the calendar opens right in the form;
                     // tapping the row folds it away (no Android date dialog).
                     val dueDate = due?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                    val label = dueDate?.format(java.time.format.DateTimeFormatter.ofPattern("EEE, d. MMM yyyy", java.util.Locale.GERMAN))
+                    val label = dueDate?.let(io.github.veritasx1.linotes.data.Dates::withWeekday)
                     fun toggleDue() {
                         if (due == null) { due = LocalDate.now().toString(); calendarOpen = true } else { due = null; calendarOpen = false }
                     }
@@ -615,7 +616,7 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
                 }
                 Spacer(Modifier.height(16.dp))
                 FormSection {
-                    GroupRow(tr("Karte löschen"), chevron = false, divider = false, titleColor = colors.red) { sync.delete(cardId); onDone() }
+                    GroupRow(tr("Karte löschen …"), chevron = false, divider = false, titleColor = colors.red) { state.askDelete(card, then = onDone) }
                 }
                 if (files.isEmpty()) {
                     Text(tr("Bilder, PDFs oder andere Dateien – verschlüsselt wie in Notizen."), style = Type.footnote, color = colors.secondary,
@@ -630,7 +631,7 @@ internal fun CardSheet(state: AppState, cardId: String, columns: List<SyncObject
     }
     attachMenu?.let { key ->
         ActionSheet(null, listOf(
-            SheetAction(tr("Foto aufnehmen")) { state.takePhoto { bytes, mime -> attach(photoName(mime), mime, bytes, key) } },
+            SheetAction(tr("Foto aufnehmen")) { state.takePhoto(AppState.Place(cardId, key, photoName("image/jpeg"))) { bytes, mime, onKept -> attach(photoName(mime), mime, bytes, key, onKept) } },
             SheetAction(tr("Aus Fotos wählen")) { state.pickImage { bytes, mime -> attach(photoName(mime), mime, bytes, key) } },
             SheetAction(tr("Datei wählen …")) { state.pickFile { name, mime, bytes -> attach(name, mime, bytes, key) } },
         )) { attachMenu = null }
@@ -644,6 +645,13 @@ private fun AttachmentRows(
     details: (JSONObject) -> String, onOpen: (JSONObject) -> Unit, onRemove: (Int) -> Unit,
 ) {
     val colors = palette
+    var removing by remember { mutableStateOf<String?>(null) }
+    // By what it is, not by its place: the list may change while the question stands.
+    removing?.let { file -> RemoveQuestion(items.firstOrNull { it.optString("f") == file }?.optString("n").orEmpty().ifEmpty { tr("Datei") },
+        tr("Die Datei wird von der Karte gelöscht."), onDismiss = { removing = null }) {
+        removing = null
+        items.indexOfFirst { it.optString("f") == file }.takeIf { it >= 0 }?.let(onRemove)
+    } }
     items.forEachIndexed { index, item ->
         Row(Modifier.fillMaxWidth().clickable(onClickLabel = tr("Öffnen")) { onOpen(item) }.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -657,7 +665,7 @@ private fun AttachmentRows(
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 Text(details(item), style = Type.footnote, color = colors.secondary)
             }
-            Box(Modifier.size(44.dp).clickable(onClickLabel = removeLabel) { onRemove(index) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).clickable(onClickLabel = removeLabel) { removing = item.optString("f") }, contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Trash, colors.red, 18.dp)
             }
         }
@@ -719,8 +727,7 @@ private fun TraceSection(sync: io.github.veritasx1.linotes.data.SyncEngine, card
                 val step = history.getJSONObject(index)
                 val moment = java.time.Instant.ofEpochMilli((step.optDouble("at", 0.0) * 1000).toLong()).atZone(java.time.ZoneId.systemDefault())
                 GroupRow(step.optString("n").ifEmpty { tr("Spalte") }, chevron = false, divider = index > 0,
-                    subtitle = "%02d.%02d.%d %02d:%02d · %s".format(moment.dayOfMonth, moment.monthValue, moment.year,
-                        moment.hour, moment.minute, sync.userName(step.optInt("by"))))
+                    subtitle = "${io.github.veritasx1.linotes.data.Dates.stamp(moment.toLocalDateTime())} · ${sync.userName(step.optInt("by"))}")
             }
         }
     }
